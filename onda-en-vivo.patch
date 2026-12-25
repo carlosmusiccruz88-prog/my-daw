@@ -1,0 +1,489 @@
+diff --git a/crates/os-app/src/playlist.rs b/crates/os-app/src/playlist.rs
+index be4e52e..5e7ec21 100644
+--- a/crates/os-app/src/playlist.rs
++++ b/crates/os-app/src/playlist.rs
+@@ -462,6 +462,8 @@ pub enum Cmd {
+     /// (spec: ui/playlist-merge-tracks.md §1, §2).
+     MergeClips(bool),
+     MergeTrack(u16),
++    /// Track menu: Consolidate just this track's clips.
++    ConsolidateTrack(u16),
+     /// Edit ▸ Merge automation clips (Ctrl+Alt+G; spec: ui/playlist-merge-tracks.md §2).
+     MergeAutomation,
+     /// Tools ▸ Clone selected playlist track(s); the track menu's Clone... (spec: ui/playlist-merge-tracks.md §3).
+@@ -2420,7 +2422,7 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
+     .into_iter()
+     .map(|(n, c)| PItem::new(n, Cmd::TrackColor(t, c)))
+     .collect();
+-    let items = vec![
++    let mut items = vec![
+         PItem::head("Track"),
+         PItem::new("Rename...", Cmd::TrackRename(t)),
+         PItem::sub("Color", colors),
+@@ -2435,6 +2437,7 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
+         PItem::new("Collapse group", Cmd::GroupCollapse(t))
+             .mark(Mark::Check(group_track(&s.session, t).or(Some(t)).and_then(|g| track_info(&s.session, g)).is_some_and(|x| x.collapsed))),
+         PItem::new("Merge pattern clips", Cmd::MergeTrack(t)),
++        PItem::new("Consolidar esta pista", Cmd::ConsolidateTrack(t)),
+         PItem::sep(),
+         PItem::new("Insert one", Cmd::TrackInsert(t)),
+         PItem::new("Delete one", Cmd::TrackDelete(t)),
+@@ -2444,6 +2447,19 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
+         PItem::sep(),
+         PItem::sub("Performance settings", perf_items(&s.session, t)),
+     ];
++    // Micrófono: el mismo selector de entrada que el mezclador, para una pista de audio.
++    let insert = track_info(&s.session, t).filter(|x| x.link.kind == os_model::TrackLink::AUDIO).and_then(|x| x.link.mixer);
++    let mic = match insert {
++        None => vec![PItem::new("Primero: Track mode > Audio track", Cmd::Nothing).off()],
++        Some(n) => {
++            let mut m = crate::mixer::input_items(&s.session, n, true)
++                .unwrap_or_else(|| vec![PItem::new("No hay entrada: elige Input device en Audio settings", Cmd::Nothing).off()]);
++            m.push(PItem::sep());
++            m.push(PItem::new("Armar grabación", Cmd::Mixer(crate::mixer::MCmd::Arm(n, true))));
++            m
++        }
++    };
++    items.insert(4, PItem::sub("Micrófono", mic));
+     Popup { x, y, items, sub: None, scroll: [0; 2] }
+ }
+ 
+@@ -4146,6 +4162,18 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
+             app.invalidate();
+             return None;
+         }
++        Cmd::ConsolidateTrack(t) => {
++            let on: Vec<usize> = clips(&app.state.session).iter().enumerate().filter(|(_, c)| c.track == t && !c.muted).map(|(i, _)| i).collect();
++            let m = if on.is_empty() {
++                "Consolidar: esta pista no tiene clips activos".into()
++            } else {
++                app.state.playlist.range = None;
++                app.state.playlist.sel = on;
++                consolidate(app)
++            };
++            app.invalidate();
++            return Some(m);
++        }
+         Cmd::Consolidate => {
+             let m = consolidate(app);
+             app.invalidate();
+@@ -4281,7 +4309,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
+             Some(format!("Snap: {}", s.playlist.snap.label()))
+         }
+         Cmd::DeleteSpace => (!arr_edit(s, ARRANGER_EDIT, delete_space)).then(|| "Delete space: make a time selection first (right-drag the ruler)".into()),
+-        Cmd::Consolidate | Cmd::ExportTracks | Cmd::QuantizeStarts | Cmd::PointValue(..) | Cmd::ClipPreview(_) | Cmd::TypeIn(_) | Cmd::Reset(_) | Cmd::Remote(_) | Cmd::MidiExt(_) => None,
++        Cmd::ConsolidateTrack(_) | Cmd::Consolidate | Cmd::ExportTracks | Cmd::QuantizeStarts | Cmd::PointValue(..) | Cmd::ClipPreview(_) | Cmd::TypeIn(_) | Cmd::Reset(_) | Cmd::Remote(_) | Cmd::MidiExt(_) => None,
+         Cmd::StretchMode => {
+             s.playlist.stretch = !s.playlist.stretch;
+             Some(if s.playlist.stretch { "Stretch mode on: resizing an audio clip stretches it".into() } else { "Stretch mode off".into() })
+diff --git a/crates/os-app/src/record_ui.rs b/crates/os-app/src/record_ui.rs
+index ac68f79..2743501 100644
+--- a/crates/os-app/src/record_ui.rs
++++ b/crates/os-app/src/record_ui.rs
+@@ -351,6 +351,11 @@ impl App {
+     pub fn record_tick(&mut self) {
+         self.one_click_tick();
+         self.track_rec_tick();
++        // The live waveform grows: draw it again while a take is on.
++        let ses = &self.state.session;
++        if ses.track_rec.is_some() || ses.audio_rec.is_some() {
++            self.invalidate();
++        }
+         self.state.session.rec.unit = unit(&self.state);
+         let sel = self.sync_loop_range();
+         if self.host(|ses| tick_in(ses, sel)) {
+diff --git a/crates/os-app/src/views/playlist.rs b/crates/os-app/src/views/playlist.rs
+index 019a433..41082f6 100644
+--- a/crates/os-app/src/views/playlist.rs
++++ b/crates/os-app/src/views/playlist.rs
+@@ -282,9 +282,11 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
+         None => {}
+     }
+     // Playhead.
++    live_waves(ui, s, &g, grid);
+     if f.playing && f.song {
+         let x = g.x_of(f.tick as f32);
+-        ui.c.fill_rect(Rect::new(x, grid.y, 1.5, grid.h), t.playhead);
++        // Ancha y en píxeles enteros para que no tiemble al moverse.
++        ui.c.fill_rect(Rect::new(x.round() - 1.0, grid.y, 3.0, grid.h), t.playhead);
+     }
+     ui.c.pop_clip();
+ 
+@@ -312,6 +314,47 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
+ }
+ 
+ /// The overview bar above `grid` (a miniature of the clips that is also the horizontal scroll bar, §1).
++/// The waveform of what is being recorded, growing from where its clip will go.
++fn live_waves(ui: &mut Ui, s: &State, g: &PGeom, grid: Rect) {
++    let ses = &s.session;
++    let out_rate = ses.transport.opened().map_or(48000, |d| d.rate);
++    let mut takes: Vec<(u32, Vec<f32>, u32)> = ses.track_rec.as_ref().map_or_else(Vec::new, |r| r.live_waves());
++    if let Some((tick, peaks, rate)) = ses.audio_rec.as_ref().and_then(|r| r.live_wave()) {
++        takes.push((tick, peaks, rate.unwrap_or(out_rate)));
++    }
++    let tempo = ses.project.tick_tempo(ses.tempo().max(1.0));
++    let mut from = 1;
++    for (start, peaks, rate) in takes {
++        let per_tick = os_engine::laws::tick_to_frame(1000.0, ses.project.ppq.max(1), tempo, rate) as f64 / 1000.0;
++        if peaks.is_empty() || per_tick <= 0.0 {
++            continue;
++        }
++        let ticks_per_peak = crate::capture::PEAK_FRAMES as f64 / per_tick;
++        let end = start + (peaks.len() as f64 * ticks_per_peak).ceil() as u32;
++        let track = pl::free_track(s, from, start, end.max(start + 1));
++        from = track + 1;
++        let (x0, x1) = (g.x_of(start as f32), g.x_of(end as f32));
++        let (top, h) = (g.y_of(track), g.rows.clip_h());
++        if top + h < grid.y || top > grid.bottom() || x1 < grid.x || x0 > grid.right() {
++            continue;
++        }
++        let left = x0.max(grid.x);
++        let right = x1.min(grid.right());
++        ui.c.fill_rect(Rect::new(left, top, right - left, h), ui.t.playhead.with_alpha(45));
++        let mid = top + h * 0.5;
++        let mut x = left;
++        while x < right {
++            let at = |x: f32| ((f64::from(g.tick_at(x)) - f64::from(start)) / ticks_per_peak).max(0.0) as usize;
++            let a = at(x).min(peaks.len() - 1);
++            let b = at(x + 1.0).clamp(a + 1, peaks.len());
++            let level = peaks[a..b].iter().fold(0.0f32, |m, v| m.max(*v)).min(1.0);
++            let half = (level * h * 0.48).max(0.5);
++            ui.c.fill_rect(Rect::new(x, mid - half, 1.0, half * 2.0), ui.t.playhead);
++            x += 1.0;
++        }
++    }
++}
++
+ pub fn overview_rect(s: &State, grid: Rect) -> Rect {
+     let lane_y = grid.y - if pl::markers(&s.session).is_empty() { 0.0 } else { MARKER_H };
+     Rect::new(grid.x, lane_y - 41.0, grid.w, bar_sizes().0)
+diff --git a/crates/os-app/src/views/toolbar.rs b/crates/os-app/src/views/toolbar.rs
+index 996ced2..a9c92a4 100644
+--- a/crates/os-app/src/views/toolbar.rs
++++ b/crates/os-app/src/views/toolbar.rs
+@@ -743,6 +743,32 @@ fn menu_bar(ui: &mut Ui, c: &Ctx) {
+     }
+ }
+ 
++/// Perilla de radio para el volumen: base negra con marcas, tapa estriada, centro claro y aguja.
++fn radio_knob(ui: &mut Ui, cx: f32, cy: f32, r: f32, value: f32) {
++    use os_ui::Color;
++    use std::f32::consts::{PI, TAU};
++    let black = Color::rgb(0x0e0e0e);
++    let light = Color::rgb(0xe8e8e8);
++    // Base redonda completa con su borde y 11 marcas (0 a 10).
++    ui.c.fill_circle(cx, cy, r, black);
++    ui.c.stroke_circle(cx, cy, r - 0.5, 1.0, Color::rgb(0x8a8a8a));
++    for i in 0..11 {
++        let a = 0.75 * PI + 1.5 * PI * i as f32 / 10.0;
++        ui.c.line(cx + (r - 4.0) * a.cos(), cy + (r - 4.0) * a.sin(), cx + (r - 1.5) * a.cos(), cy + (r - 1.5) * a.sin(), 1.0, light);
++    }
++    // Tapa estriada.
++    let cap = r * 0.66;
++    ui.c.fill_circle(cx, cy, cap, Color::rgb(0x2c2c2c));
++    for i in 0..20 {
++        let a = TAU * i as f32 / 20.0;
++        ui.c.line(cx + (cap - 2.5) * a.cos(), cy + (cap - 2.5) * a.sin(), cx + cap * a.cos(), cy + cap * a.sin(), 1.0, Color::rgb(0x6c6c6c));
++    }
++    ui.c.fill_circle(cx, cy, cap * 0.55, light);
++    // Aguja según el valor.
++    let a = 0.75 * PI + 1.5 * PI * value.clamp(0.0, 1.0);
++    ui.c.line(cx, cy, cx + (cap - 0.5) * a.cos(), cy + (cap - 0.5) * a.sin(), 2.0, Color::rgb(0xff8a2a));
++}
++
+ /// What a knob on the band at (`cx`, `cy`) draws this frame (`State::knob_in`, which takes window px; the band has its
+ /// own scale).
+ fn shown_on_band(ui: &Ui, s: &State, id: crate::knobs::KnobId, cx: f32, cy: f32) -> f32 {
+@@ -757,7 +783,7 @@ fn volume(ui: &mut Ui, c: &Ctx) {
+     let (t, a, s) = (ui.t, c.a, c.s);
+     ui.hit(a.span(303.0, 337.0, 45.0, 77.0), Action::Knob(KnobId::MasterVol), s.knob_text(KnobId::MasterVol));
+     let shown = shown_on_band(ui, s, KnobId::MasterVol, a.x(319.0), a.y(61.0));
+-    super::knob(ui, a.x(319.0), a.y(61.0), 14.0, shown, false, t.glyph, t.button_hi);
++    radio_knob(ui, a.x(319.0), a.y(61.0), 16.0, shown);
+ }
+ 
+ /// Main pitch (project value; spec: audio/voice-levels.md).
+diff --git a/crates/os-session/src/capture.rs b/crates/os-session/src/capture.rs
+index 7332ad9..cfa1180 100644
+--- a/crates/os-session/src/capture.rs
++++ b/crates/os-session/src/capture.rs
+@@ -324,6 +324,9 @@ pub fn file_name(project: &str, now: chrono::NaiveDateTime) -> String {
+     format!("{project}_{}_REC.wav", now.format("%Y-%m-%d %H-%M-%S"))
+ }
+ 
++/// Stereo frames per value of the live waveform.
++pub const PEAK_FRAMES: usize = 512;
++
+ /// The writer: drains the capture into `<file>.part` until finished, then makes the WAV.
+ pub struct Recorder {
+     stop: Arc<AtomicBool>,
+@@ -333,6 +336,8 @@ pub struct Recorder {
+     rate: Arc<AtomicU32>,
+     /// Frames written to the raw file and flushed, so a part of it can be read while the take goes on.
+     written: Arc<AtomicU64>,
++    /// The level of every `PEAK_FRAMES` frames taken in so far, for the live waveform.
++    peaks: Arc<std::sync::Mutex<Vec<f32>>>,
+     part: PathBuf,
+     /// The raw file is left on disk when the WAV is made (`keep_part`).
+     keep: Arc<AtomicBool>,
+@@ -377,12 +382,15 @@ impl Recorder {
+             bits.clone(),
+             target.clone(),
+         );
++        let peaks = Arc::new(std::sync::Mutex::new(Vec::new()));
++        let live = peaks.clone();
+         let thread = std::thread::Builder::new()
+             .name("audio recorder".into())
+             .spawn(move || {
+                 let mut w = BufWriter::new(raw);
+                 let mut buf = Vec::with_capacity(1 << 16);
+                 let mut samples = 0u64;
++                let (mut peak, mut in_peak) = (0.0f32, 0usize);
+                 loop {
+                     let last = s.load(Ordering::Acquire);
+                     buf.clear();
+@@ -391,6 +399,16 @@ impl Recorder {
+                         w.write_all(&x.to_le_bytes()).map_err(|e| e.to_string())?;
+                     }
+                     samples += buf.len() as u64;
++                    if let Ok(mut levels) = live.lock() {
++                        for x in &buf {
++                            peak = peak.max(x.abs());
++                            in_peak += 1;
++                            if in_peak == 2 * PEAK_FRAMES {
++                                levels.push(peak);
++                                (peak, in_peak) = (0.0, 0);
++                            }
++                        }
++                    }
+                     if !buf.is_empty() {
+                         // Readable by `segment_wav` while the take goes on (a loop record pass).
+                         w.flush().map_err(|e| e.to_string())?;
+@@ -414,7 +432,13 @@ impl Recorder {
+                 Ok((file, n?))
+             })
+             .map_err(|e| e.to_string())?;
+-        Ok(Recorder { stop, head, rate, written, part: p, keep, bits, file: target, thread: Some(thread) })
++        Ok(Recorder { stop, head, rate, written, peaks, part: p, keep, bits, file: target, thread: Some(thread) })
++    }
++
++    /// The live waveform from frame `from` on.
++    pub fn peaks_from(&self, from: u64) -> Vec<f32> {
++        let skip = from as usize / PEAK_FRAMES;
++        self.peaks.lock().map_or_else(|_| Vec::new(), |p| p.get(skip..).map_or_else(Vec::new, <[f32]>::to_vec))
+     }
+ 
+     /// Frames on disk so far (in the raw file, before the head is left out).
+diff --git a/crates/os-session/src/one_click.rs b/crates/os-session/src/one_click.rs
+index ee44d63..2e9b595 100644
+--- a/crates/os-session/src/one_click.rs
++++ b/crates/os-session/src/one_click.rs
+@@ -38,6 +38,14 @@ impl AudioRec {
+     pub fn ending(&self) -> bool {
+         self.ending
+     }
++
++    /// While taking in: where the clip will start, its live waveform and the input's rate (`None`: the output's).
++    pub fn live_wave(&self) -> Option<(u32, Vec<f32>, Option<u32>)> {
++        if self.ending || self.editor {
++            return None;
++        }
++        Some((self.start_tick, self.recorder.as_ref()?.peaks_from(0), self.rate))
++    }
+ }
+ 
+ /// `capture::devices`, listed again at most every few seconds (the menu is drawn on every repaint while open).
+diff --git a/crates/os-session/src/track_rec.rs b/crates/os-session/src/track_rec.rs
+index 1523295..f29dd42 100644
+--- a/crates/os-session/src/track_rec.rs
++++ b/crates/os-session/src/track_rec.rs
+@@ -161,6 +161,25 @@ struct Lane {
+     channels: Vec<u16>,
+ }
+ 
++impl TrackRec {
++    /// While taking in, per armed track: the tick its current pass started at, its live waveform and the rate.
++    pub fn live_waves(&self) -> Vec<(u32, Vec<f32>, u32)> {
++        if self.ending {
++            return Vec::new();
++        }
++        self.takes
++            .tracks
++            .iter()
++            .zip(&self.recs)
++            .filter_map(|(ring, (_, w))| {
++                let (from, tick) = ring.pass(ring.begun().checked_sub(1)?)?;
++                let tick = self.song_pos.unwrap_or(u32::try_from(tick).unwrap_or(0));
++                Some((tick, w.as_ref()?.peaks_from(from), self.rate))
++            })
++            .collect()
++    }
++}
++
+ /// The take's file for a track: "<project>_<YYYY-MM-DD HH-MM-SS>_<track name>.wav" (spec: audio/track-io.md §1.5), the
+ /// name with the characters a file name can't hold replaced.
+ pub fn file_name(project: &str, now: chrono::NaiveDateTime, track: &str) -> String {
+diff --git a/crates/os-ui/src/kit/lemon.rs b/crates/os-ui/src/kit/lemon.rs
+index 31a8344..4f2d56f 100644
+--- a/crates/os-ui/src/kit/lemon.rs
++++ b/crates/os-ui/src/kit/lemon.rs
+@@ -190,6 +190,8 @@ pub fn focus_frame(c: &mut Canvas, t: &Palette, r: Rect, width: f32) {
+ /// Knobs stay round: a dark disc, a track ring, the value as a lemon arc and a light pointer.
+ #[allow(clippy::too_many_arguments)]
+ pub fn knob(c: &mut Canvas, t: &Palette, cx: f32, cy: f32, r: f32, value: f32, bipolar: bool, look: KnobLook, st: State) {
++    // Un poco más grandes.
++    let r = r + 1.0;
+     let v = value.clamp(0.0, 1.0);
+     let start = 0.75 * PI;
+     let sweep = 1.5 * PI;
+@@ -212,7 +214,8 @@ pub fn knob(c: &mut Canvas, t: &Palette, cx: f32, cy: f32, r: f32, value: f32, b
+         }
+     };
+     let show_arc = !matches!(look, KnobLook::Mixer { arc: false, .. });
+-    c.arc(cx, cy, ring, start, sweep, w, track);
++    // Aro completo (no solo 270 grados) para que la perilla no se vea cortada.
++    c.stroke_circle(cx, cy, ring, w, track.shade(0.35));
+     if show_arc && span > 0.01 {
+         c.arc(cx, cy, ring, a0.min(a1), span, w, value_col);
+     }
+@@ -297,6 +300,9 @@ pub fn step(c: &mut Canvas, t: &Palette, r: Rect, on: bool, odd: bool, dim: bool
+     } else {
+         c.fill_rrect(r, rad, if hover { off.mix(t.brand_grey(brand::DARK_HIGHLIGHT), 0.4) } else { off });
+     }
++    // Contorno para que cada paso se distinga del fondo.
++    let line = if on { high.shade(0.35) } else { t.brand_grey(brand::DARK_HIGHLIGHT).shade(0.45) };
++    c.stroke_rrect(r.inset(0.5), rad, 1.0, line);
+ }
+ 
+ /// Channel name button (rack): `col` = the channel colour. Returns the label colour.
+diff --git a/crates/os-ui/src/lib.rs b/crates/os-ui/src/lib.rs
+index a4dc0d5..bf9e23a 100644
+--- a/crates/os-ui/src/lib.rs
++++ b/crates/os-ui/src/lib.rs
+@@ -854,6 +854,7 @@ impl Canvas {
+ 
+     /// Width of `s` in logical pixels.
+     pub fn text_width(&mut self, f: Font, s: &str) -> f32 {
++        let s = &*spanish(s);
+         self.text.extent(f, self.scale, s).0 as f32 / self.scale
+     }
+ 
+@@ -869,6 +870,7 @@ impl Canvas {
+ 
+     /// Draw `s` with its text cell's top-left at (x, y). Returns the advance width.
+     pub fn text(&mut self, f: Font, x: f32, y: f32, c: Color, s: &str) -> f32 {
++        let s = &*spanish(s);
+         let k = self.scale;
+         let (xi, yi) = ((x * k).round() as i32, (y * k).round() as i32);
+         let (w, h) = self.text.extent(f, k, s);
+@@ -941,6 +943,7 @@ impl Canvas {
+     /// Text rotated 90° counter-clockwise (reads bottom to top), starting at (x, y_bottom),
+     /// with the glyph tops facing left at `x`. Returns the advance (upward extent).
+     pub fn text_vertical(&mut self, f: Font, x: f32, y_bottom: f32, c: Color, s: &str) -> f32 {
++        let s = &*spanish(s);
+         let k = self.scale;
+         let (xi, yi) = ((x * k).round() as i32, (y_bottom * k).round() as i32);
+         let (w, h) = self.text.extent(f, k, s);
+@@ -2105,3 +2108,102 @@ mod tests {
+         assert!(c.pixmap.data().chunks_exact(4).any(|p| p[0] > 200 && p[1] > 200));
+     }
+ }
++
++/// La etiqueta en español, si la hay (conserva los puntos suspensivos).
++fn spanish(s: &str) -> std::borrow::Cow<'_, str> {
++    let (base, dots) = match s.strip_suffix("...") {
++        Some(b) => (b, "..."),
++        None => (s, ""),
++    };
++    let es = match base {
++        "File" => "Archivo",
++        "Edit" => "Editar",
++        "Add" => "Añadir",
++        "View" => "Ver",
++        "Options" => "Opciones",
++        "Tools" => "Herramientas",
++        "Help" => "Ayuda",
++        "FILE" => "ARCHIVO",
++        "EDIT" => "EDITAR",
++        "ADD" => "AÑADIR",
++        "PATTERNS" => "PATRONES",
++        "VIEW" => "VER",
++        "OPTIONS" => "OPCIONES",
++        "TOOLS" => "HERRAMIENTAS",
++        "HELP" => "AYUDA",
++        "New" => "Nuevo",
++        "Open" => "Abrir",
++        "Save" => "Guardar",
++        "Save as" => "Guardar como",
++        "Save new version" => "Guardar nueva versión",
++        "Save as template" => "Guardar como plantilla",
++        "New from template" => "Nuevo desde plantilla",
++        "Import" => "Importar",
++        "Export" => "Exportar",
++        "Export audio" => "Exportar audio",
++        "Project info" => "Información del proyecto",
++        "Undo" => "Deshacer",
++        "Redo" => "Rehacer",
++        "Copy" => "Copiar",
++        "Paste" => "Pegar",
++        "Cut" => "Cortar",
++        "Delete" => "Borrar",
++        "Clone" => "Clonar",
++        "Replace" => "Reemplazar",
++        "Insert" => "Insertar",
++        "Reset" => "Restablecer",
++        "Rename" => "Renombrar",
++        "Random color" => "Color aleatorio",
++        "Change color" => "Cambiar color",
++        "Change icon" => "Cambiar icono",
++        "Playlist" => "Lista de canción",
++        "Piano roll" => "Rollo de piano",
++        "Mixer" => "Mezclador",
++        "Channel rack" => "Secuenciador",
++        "Instrument rack" => "Instrumentos",
++        "Browser" => "Explorador",
++        "Pattern" => "Patrón",
++        "Patterns" => "Patrones",
++        "Automation clip" => "Clip de automatización",
++        "Audio clip" => "Clip de audio",
++        "Mute selected" => "Silenciar selección",
++        "Unmute selected" => "Activar selección",
++        "Move up" => "Subir",
++        "Move down" => "Bajar",
++        "Snap" => "Ajuste",
++        "Preview" => "Vista previa",
++        "Presets" => "Preajustes",
++        "Name" => "Nombre",
++        "Type" => "Tipo",
++        "Left" => "Izquierda",
++        "Default" => "Predeterminado",
++        "On" => "Sí",
++        "Off" => "No",
++        "Hide" => "Ocultar",
++        "More" => "Más",
++        "Settings" => "Ajustes",
++        "General settings" => "Ajustes generales",
++        "Audio settings" => "Ajustes de audio",
++        "MIDI settings" => "Ajustes MIDI",
++        "File settings" => "Ajustes de archivos",
++        "Theme settings" => "Ajustes de tema",
++        "Project general settings" => "Ajustes del proyecto",
++        "Manage plugins" => "Administrar plugins",
++        "More plugins" => "Más plugins",
++        "Plugin library" => "Biblioteca de plugins",
++        "Keyboard shortcuts" => "Atajos de teclado",
++        "Report a bug" => "Reportar un error",
++        "What's new" => "Novedades",
++        "Tutorials" => "Tutoriales",
++        "Troubleshooting" => "Solución de problemas",
++        "Load sample" => "Cargar sample",
++        "New empty pattern" => "Nuevo patrón vacío",
++        "Render to audio clip" => "Convertir en clip de audio",
++        "Time markers" => "Marcadores",
++        "Tap tempo" => "Marcar tempo",
++        "Undo history" => "Historial de cambios",
++        "Refresh" => "Actualizar",
++        _ => return s.into(),
++    };
++    format!("{es}{dots}").into()
++}
