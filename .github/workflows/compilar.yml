@@ -1,0 +1,25 @@
+name: Compilar con onda en vivo
+on: [push, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: kit }
+      - uses: actions/checkout@v4
+        with:
+          repository: ItsAlphaNeon/Lemon-Studio
+          ref: 6fae274b5c2d4edf058bf7042fc51ef1ee426cd5
+          path: lemon
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Aplicar el cambio y compilar
+        shell: bash
+        working-directory: lemon
+        run: |
+          git apply --ignore-whitespace ../kit/onda-en-vivo.patch
+          cargo build --release --locked -p lemonstudio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LemonStudio-onda-en-vivo
+          path: lemon/target/release/lemonstudio.exe
