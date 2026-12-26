@@ -17282,7 +17282,7 @@ index 45bf4cd..d2d9fd9 100644
              // tool window takes no taskbar button; never activated, so the main window gets the focus as before.
              let hwnd = CreateWindowExW(
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73..fc5b3a4 100644
+index 7123e73..71933e5 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -6460,6 +6460,14 @@ impl App {
@@ -17291,7 +17291,7 @@ index 7123e73..fc5b3a4 100644
          self.armed_right = None;
 +        // La ventana "Consolidar pista" toma todos los clics mientras está abierta.
 +        if crate::cons_dlg::get().is_some() {
-+            let has_range = self.state.playlist.range.is_some();
++            let has_range = crate::cons_dlg::get().is_some_and(|d| crate::playlist::has_selection(&self.state, d.track));
 +            if let crate::cons_dlg::Hit::Start(d) = crate::cons_dlg::click(self.state.screen, x, y, has_range) {
 +                let _ = crate::playlist::consolidate_track(self, d);
 +            }
@@ -17302,10 +17302,10 @@ index 7123e73..fc5b3a4 100644
              // The time signature dialog's value list (the app's popup) takes its own; a click anywhere else closes it.
 diff --git a/crates/os-app/src/cons_dlg.rs b/crates/os-app/src/cons_dlg.rs
 new file mode 100644
-index 0000000..1c65c36
+index 0000000..4a22ff0
 --- /dev/null
 +++ b/crates/os-app/src/cons_dlg.rs
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,112 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +//! Ventana "Consolidar pista": solo la selección o toda la pista, con o sin efectos del master.
 +
@@ -17320,6 +17320,8 @@ index 0000000..1c65c36
 +    pub track: u16,
 +    pub only_selection: bool,
 +    pub master_fx: bool,
++    /// Dejar sonar la cola (eco, reverb) después del final.
++    pub keep_tail: bool,
 +}
 +
 +thread_local! {
@@ -17341,8 +17343,8 @@ index 0000000..1c65c36
 +    Start(Dlg),
 +}
 +
-+fn rects(screen: (f32, f32)) -> [Rect; 7] {
-+    let (w, h) = (380.0, 250.0);
++fn rects(screen: (f32, f32)) -> [Rect; 9] {
++    let (w, h) = (380.0, 320.0);
 +    let x = ((screen.0 - w) / 2.0).round();
 +    let y = ((screen.1 - h) / 2.0).round();
 +    [
@@ -17350,9 +17352,11 @@ index 0000000..1c65c36
 +        Rect::new(x + 20.0, y + 52.0, 340.0, 26.0),  // solo la selección
 +        Rect::new(x + 20.0, y + 84.0, 340.0, 26.0),  // toda la pista
 +        Rect::new(x + 20.0, y + 132.0, 340.0, 26.0), // efectos del master
-+        Rect::new(x + 140.0, y + 200.0, 100.0, 30.0), // cancelar
-+        Rect::new(x + 256.0, y + 200.0, 100.0, 30.0), // iniciar
++        Rect::new(x + 140.0, y + 270.0, 100.0, 30.0), // cancelar
++        Rect::new(x + 256.0, y + 270.0, 100.0, 30.0), // iniciar
 +        Rect::new(x + w - 34.0, y + 6.0, 28.0, 28.0), // cerrar
++        Rect::new(x + 20.0, y + 180.0, 340.0, 26.0), // cola: recortar
++        Rect::new(x + 20.0, y + 212.0, 340.0, 26.0), // cola: dejar
 +    ]
 +}
 +
@@ -17374,6 +17378,10 @@ index 0000000..1c65c36
 +        d.only_selection = false;
 +    } else if inside(r[3]) {
 +        d.master_fx = !d.master_fx;
++    } else if inside(r[7]) {
++        d.keep_tail = false;
++    } else if inside(r[8]) {
++        d.keep_tail = true;
 +    }
 +    set(Some(d));
 +    Hit::Stay
@@ -17388,11 +17396,13 @@ index 0000000..1c65c36
 +    ui.c.fill_rect(Rect::new(r[0].x + 1.0, r[0].y + 1.0, r[0].w - 2.0, r[0].h - 2.0), Color::rgb(0x35393d));
 +    ui.c.text(font, r[0].x + 20.0, r[0].y + 12.0, accent, "Consolidar pista");
 +    ui.c.text(font, r[6].x + 10.0, r[6].y + 5.0, text, "X");
-+    let has_range = s.playlist.range.is_some();
++    let has_range = crate::playlist::has_selection(s, d.track);
 +    let options = [
 +        (r[1], d.only_selection, has_range, if has_range { "Solo la selección" } else { "Solo la selección (no hay ninguna)" }),
 +        (r[2], !d.only_selection, true, "Toda la pista"),
 +        (r[3], d.master_fx, true, "Aplicar efectos del master"),
++        (r[7], !d.keep_tail, true, "Cola: recortar el sobrante"),
++        (r[8], d.keep_tail, true, "Cola: dejarla sonar (eco, reverb)"),
 +    ];
 +    for (row, on, usable, label) in options {
 +        let (cx, cy) = (row.x + 9.0, row.y + 13.0);
@@ -17421,7 +17431,7 @@ index d12b720..8df9842 100644
  pub mod floating;
  pub mod filedlg;
 diff --git a/crates/os-app/src/playlist.rs b/crates/os-app/src/playlist.rs
-index be4e52e..d2c8ece 100644
+index be4e52e..72bed60 100644
 --- a/crates/os-app/src/playlist.rs
 +++ b/crates/os-app/src/playlist.rs
 @@ -462,6 +462,8 @@ pub enum Cmd {
@@ -17476,7 +17486,7 @@ index be4e52e..d2c8ece 100644
          }
 +        Cmd::ConsolidateTrack(t) => {
 +            // Abre la ventana; con selección de tiempo, se propone "Solo la selección".
-+            crate::cons_dlg::set(Some(crate::cons_dlg::Dlg { track: t, only_selection: app.state.playlist.range.is_some(), master_fx: false }));
++            crate::cons_dlg::set(Some(crate::cons_dlg::Dlg { track: t, only_selection: has_selection(&app.state, t), master_fx: false, keep_tail: false }));
 +            app.invalidate();
 +            return Some("Consolidar pista".into());
 +        }
@@ -17492,11 +17502,26 @@ index be4e52e..d2c8ece 100644
          Cmd::StretchMode => {
              s.playlist.stretch = !s.playlist.stretch;
              Some(if s.playlist.stretch { "Stretch mode on: resizing an audio clip stretches it".into() } else { "Stretch mode off".into() })
-@@ -4972,6 +4994,41 @@ fn next_track(app: &mut App) -> String {
+@@ -4870,7 +4892,7 @@ pub fn quantize_starts(s: &mut State) -> String {
+ pub enum Render {
+     /// Consolidate: the clips `used` (arranger indices) over `a..b` render to `file` (claimed empty beforehand,
+     /// `claim_consolidated`); they are muted and a clip of it goes on `track` at `a`.
+-    Consolidate { a: u32, b: u32, used: Vec<usize>, track: u16, file: PathBuf },
++    Consolidate { a: u32, b: u32, used: Vec<usize>, track: u16, file: PathBuf, keep_tail: bool },
+     /// Export all playlist tracks (and FILE ▸ Export all playlist track groups, `crate::group_export`): `todo` files
+     /// are still to render, one at a time, from `audible` clips, into `dir`.
+     Tracks { todo: Vec<Part>, audible: Vec<Clip>, dir: PathBuf, written: usize },
+@@ -4972,6 +4994,50 @@ fn next_track(app: &mut App) -> String {
  /// and effects; the source clips are muted and the new clip goes on the first free track. The render runs as an
  /// export; `App::playlist_render_done` places the clip.
  pub fn consolidate(app: &mut App) -> String {
-+    consolidate_fx(app, true)
++    consolidate_fx(app, true, false)
++}
++
++/// Hay algo que consolidar como "selección": un rango de tiempo o clips seleccionados en la pista.
++pub fn has_selection(s: &State, t: u16) -> bool {
++    s.playlist.range.is_some_and(|(a, b)| b > a)
++        || clips(&s.session).iter().enumerate().any(|(i, c)| c.track == t && !c.muted && s.playlist.sel.contains(&i))
 +}
 +
 +/// El botón Iniciar de la ventana "Consolidar pista".
@@ -17513,10 +17538,13 @@ index be4e52e..d2c8ece 100644
 +            arr_edit(s, ARRANGER_EDIT, |s| slice(&mut s.session, tick, t, t));
 +        }
 +    }
++    // Sin rango de tiempo, "Solo la selección" usa los clips que estén seleccionados.
++    let picked = (d.only_selection && range.is_none()).then(|| app.state.playlist.sel.clone());
 +    let on: Vec<usize> = clips(&app.state.session)
 +        .iter()
 +        .enumerate()
 +        .filter(|(_, c)| c.track == t && !c.muted && range.map_or(true, |(a, b)| c.position >= a && c.end() <= b))
++        .filter(|(i, _)| picked.as_ref().map_or(true, |p| p.contains(i)))
 +        .map(|(i, _)| i)
 +        .collect();
 +    if on.is_empty() {
@@ -17525,25 +17553,58 @@ index be4e52e..d2c8ece 100644
 +    let keep = app.state.playlist.range;
 +    app.state.playlist.range = range;
 +    app.state.playlist.sel = on;
-+    let m = consolidate_fx(app, d.master_fx);
++    let m = consolidate_fx(app, d.master_fx, d.keep_tail);
 +    app.state.playlist.range = keep;
 +    m
 +}
 +
-+fn consolidate_fx(app: &mut App, master_fx: bool) -> String {
++fn consolidate_fx(app: &mut App, master_fx: bool, keep_tail: bool) -> String {
      if app.state.session.export.is_some() {
          return "Consolidate: another render is running".into();
      }
-@@ -5024,7 +5081,8 @@ pub fn consolidate(app: &mut App) -> String {
+@@ -5024,9 +5090,10 @@ pub fn consolidate(app: &mut App) -> String {
          Err(e) => return format!("Consolidate: {e}"),
      };
      let stem = file.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
 -    let job = render_job(s, &dir, &stem, b - a, false);
-+    let mut job = render_job(s, &dir, &stem, b - a, false);
++    let mut job = render_job(s, &dir, &stem, b - a, keep_tail);
 +    job.options.master_fx = master_fx;
      let track = free_track(s, track_after_used(s), a, b);
-     app.playlist_render = Some(Render::Consolidate { a, b, used: use_idx, track, file });
+-    app.playlist_render = Some(Render::Consolidate { a, b, used: use_idx, track, file });
++    app.playlist_render = Some(Render::Consolidate { a, b, used: use_idx, track, file, keep_tail });
      app.start_export_of(job, p, true);
+     "Consolidating...".into()
+ }
+@@ -5048,7 +5115,7 @@ fn claim_consolidated(dir: &Path) -> std::io::Result<PathBuf> {
+ }
+ 
+ /// Places a finished Consolidate's file: the source clips muted and a clip of the render on `track`, one undo step.
+-fn consolidate_place(s: &mut State, a: u32, b: u32, used: &[usize], track: u16, file: &Path) -> String {
++fn consolidate_place(s: &mut State, a: u32, b: u32, used: &[usize], track: u16, file: &Path, keep_tail: bool) -> String {
+     let path = file.to_string_lossy().into_owned();
+     if s.session.samples.wave(&s.session.settings, &path).is_none() {
+         return format!("Consolidate: could not read back {}", file.display());
+@@ -5076,7 +5143,8 @@ fn consolidate_place(s: &mut State, a: u32, b: u32, used: &[usize], track: u16,
+             .iter()
+             .map(|x| {
+                 let mut c = crate::control::command::ClipIn::of(x, p);
+-                if x.id.0 == clip {
++                // Con cola, el clip conserva el largo completo del audio.
++                if x.id.0 == clip && !keep_tail {
+                     c.length = b - a;
+                 }
+                 c
+@@ -5103,8 +5171,8 @@ impl App {
+             (Render::Tracks { .. }, Err(e)) => format!("Export tracks: {e}"),
+             (Render::Armed { .. }, Err(e)) => format!("Render armed tracks: {e}"),
+             (Render::Armed { at }, Ok((_, files))) => crate::disk_rec_menu::place(&mut self.state, at, &files),
+-            (Render::Consolidate { a, b, used, track, file }, Ok((_, files))) => match files.first() {
+-                Some(f) => consolidate_place(&mut self.state, a, b, &used, track, f),
++            (Render::Consolidate { a, b, used, track, file, keep_tail }, Ok((_, files))) => match files.first() {
++                Some(f) => consolidate_place(&mut self.state, a, b, &used, track, f, keep_tail),
+                 None => {
+                     let _ = std::fs::remove_file(file);
+                     "Consolidate: no file was written".into()
 diff --git a/crates/os-app/src/record_ui.rs b/crates/os-app/src/record_ui.rs
 index ac68f79..2743501 100644
 --- a/crates/os-app/src/record_ui.rs
@@ -17897,7 +17958,7 @@ index 31a8344..4f2d56f 100644
  
  /// Channel name button (rack): `col` = the channel colour. Returns the label colour.
 diff --git a/crates/os-ui/src/lib.rs b/crates/os-ui/src/lib.rs
-index a4dc0d5..bd93f00 100644
+index a4dc0d5..9f74bf8 100644
 --- a/crates/os-ui/src/lib.rs
 +++ b/crates/os-ui/src/lib.rs
 @@ -854,6 +854,7 @@ impl Canvas {
@@ -17924,7 +17985,7 @@ index a4dc0d5..bd93f00 100644
          let k = self.scale;
          let (xi, yi) = ((x * k).round() as i32, (y_bottom * k).round() as i32);
          let (w, h) = self.text.extent(f, k, s);
-@@ -2105,3 +2108,241 @@ mod tests {
+@@ -2105,3 +2108,615 @@ mod tests {
          assert!(c.pixmap.data().chunks_exact(4).any(|p| p[0] > 200 && p[1] > 200));
      }
  }
@@ -17943,13 +18004,12 @@ index a4dc0d5..bd93f00 100644
 +        "Options" => "Opciones",
 +        "Tools" => "Herramientas",
 +        "Help" => "Ayuda",
-+        "FILE" => "ARCHIVO",
-+        "EDIT" => "EDITAR",
-+        "ADD" => "AÑADIR",
++        "FILE" => "ARCH",
++        "ADD" => "MÁS",
 +        "PATTERNS" => "PATRONES",
 +        "VIEW" => "VER",
-+        "OPTIONS" => "OPCIONES",
-+        "TOOLS" => "HERRAMIENTAS",
++        "OPTIONS" => "OPCIÓN",
++        "TOOLS" => "HERR.",
 +        "HELP" => "AYUDA",
 +        "New" => "Nuevo",
 +        "Open" => "Abrir",
@@ -18162,6 +18222,381 @@ index a4dc0d5..bd93f00 100644
 +        "MP3 bitrate" => "Calidad del MP3",
 +        "OGG bitrate" => "Calidad del OGG",
 +        "FLAC bit depth" => "Bits del FLAC",
++        "(empty)" => "(vacío)",
++        "(no audio inputs)" => "(sin entradas de audio)",
++        "(no channels)" => "(sin canales)",
++        "(no presets)" => "(sin preajustes)",
++        "(none)" => "(ninguno)",
++        "1 bar" => "1 compás",
++        "2 bars" => "2 compases",
++        "Actions" => "Acciones",
++        "Add to channel rack" => "Añadir al secuenciador",
++        "Add to instrument rack" => "Añadir a instrumentos",
++        "Add to selected mixer track" => "Añadir a la pista del mezclador",
++        "Arm recording" => "Armar grabación",
++        "Audio track" => "Pista de audio",
++        "Audio track options" => "Opciones de pista de audio",
++        "Audio, into the arranger as an audio clip" => "Audio, a la canción como clip",
++        "Audio, into the audio editor" => "Audio, al editor de audio",
++        "Automate" => "Automatizar",
++        "Automation" => "Automatización",
++        "Bar" => "Compás",
++        "Beat" => "Tiempo",
++        "Beat Random" => "Ritmo aleatorio",
++        "Browse presets" => "Ver preajustes",
++        "Chop into" => "Cortar en",
++        "Collapse structure" => "Contraer estructura",
++        "Content" => "Contenido",
++        "Copy value" => "Copiar valor",
++        "Count-in length" => "Duración de cuenta previa",
++        "Create automation clip" => "Crear clip de automatización",
++        "Create submix" => "Crear submezcla",
++        "Current pattern" => "Patrón actual",
++        "Custom" => "Personalizado",
++        "Delete preset" => "Borrar preajuste",
++        "Delete space" => "Borrar espacio",
++        "Desktop (alternate)" => "Escritorio (alternativo)",
++        "Desktop (default)" => "Escritorio (predeterminado)",
++        "Disarm recording" => "Desarmar grabación",
++        "Don't ask again" => "No volver a preguntar",
++        "Duplicate" => "Duplicar",
++        "Duplicate as my theme" => "Duplicar como mi tema",
++        "Edit automation" => "Editar automatización",
++        "Edit automation clip" => "Editar clip de automatización",
++        "Edit automation in piano roll" => "Editar automatización en piano roll",
++        "Edit list" => "Editar lista",
++        "Effects" => "Efectos",
++        "Enter value" => "Escribir valor",
++        "Export as MIDI file" => "Exportar como MIDI",
++        "Factory" => "De fábrica",
++        "Format" => "Formato",
++        "Generators" => "Generadores",
++        "Group" => "Grupo",
++        "Half speed" => "Media velocidad",
++        "Import MIDI file" => "Importar MIDI",
++        "Import preset" => "Importar preajuste",
++        "Insert current controller value" => "Insertar valor del controlador",
++        "Insert space" => "Insertar espacio",
++        "Instrument track" => "Pista de instrumento",
++        "Instruments" => "Instrumentos",
++        "Into the audio editor" => "Al editor de audio",
++        "Keep the last" => "Conservar los últimos",
++        "Layouts" => "Distribuciones",
++        "Load into selected channel" => "Cargar en el canal elegido",
++        "MIDI learn" => "Aprender MIDI",
++        "Melodic - chords" => "Melódico - acordes",
++        "Melodic - scales" => "Melódico - escalas",
++        "Merge" => "Combinar",
++        "Navigation history" => "Historial de navegación",
++        "New mixer track" => "Nueva pista del mezclador",
++        "New pattern" => "Nuevo patrón",
++        "Only when recording" => "Solo al grabar",
++        "Open editor" => "Abrir editor",
++        "Override global mapping" => "Reemplazar asignación global",
++        "Panning" => "Paneo",
++        "Paste value" => "Pegar valor",
++        "Percussions" => "Percusiones",
++        "Pitch one semitone down" => "Bajar un semitono",
++        "Pitch one semitone up" => "Subir un semitono",
++        "Realign" => "Realinear",
++        "Recording filter" => "Filtro de grabación",
++        "Regions" => "Regiones",
++        "Relocate events" => "Reubicar eventos",
++        "Remote control" => "Control remoto",
++        "Remove" => "Quitar",
++        "Remove link" => "Quitar enlace",
++        "Rename preset" => "Renombrar preajuste",
++        "Render armed tracks to wave file(s)" => "Convertir pistas armadas a WAV",
++        "Render selected tracks to wave file(s)" => "Convertir pistas elegidas a WAV",
++        "Reread structure" => "Releer estructura",
++        "Reset pitch" => "Restablecer tono",
++        "Respect recording filter" => "Respetar filtro de grabación",
++        "Reverse" => "Invertir",
++        "Root note" => "Nota raíz",
++        "Route selected to this track" => "Enviar elegidas a esta pista",
++        "Route selected to this track only" => "Enviar elegidas solo a esta pista",
++        "Route this track to selected" => "Enviar esta pista a las elegidas",
++        "Route this track to selected only" => "Enviar esta pista solo a las elegidas",
++        "Save custom layout" => "Guardar mi distribución",
++        "Save preset as" => "Guardar preajuste como",
++        "Scale" => "Escala",
++        "Scale levels" => "Escalar niveles",
++        "Search" => "Buscar",
++        "Select all" => "Seleccionar todo",
++        "Select audio input" => "Elegir entrada de audio",
++        "Select next" => "Elegir siguiente",
++        "Select previous" => "Elegir anterior",
++        "Selected tracks to this track" => "Pistas elegidas a esta",
++        "Set" => "Fijar",
++        "Set background color" => "Color de fondo",
++        "Set dynamic wallpaper / HTML document" => "Fondo animado / documento HTML",
++        "Set image wallpaper" => "Imagen de fondo",
++        "Show all" => "Mostrar todo",
++        "Show icons and text on tabs" => "Iconos y texto en pestañas",
++        "Show in folder" => "Mostrar en carpeta",
++        "Show none" => "Ocultar todo",
++        "Sidechain selected to this track" => "Sidechain de elegidas a esta",
++        "Sidechain selected to this track only" => "Sidechain de elegidas solo a esta",
++        "Sidechain this track to selected" => "Sidechain de esta a las elegidas",
++        "Sidechain this track to selected only" => "Sidechain de esta solo a las elegidas",
++        "Snap incoming MIDI" => "Ajustar MIDI entrante",
++        "Sort files by" => "Ordenar archivos por",
++        "Special" => "Especial",
++        "Stock note lengths" => "Duraciones de nota",
++        "Structure" => "Estructura",
++        "Tablet (alternate)" => "Tableta (alternativo)",
++        "Tablet (default)" => "Tableta (predeterminado)",
++        "The pattern isn't empty:" => "El patrón no está vacío:",
++        "This track to selected tracks" => "Esta pista a las elegidas",
++        "Track routing" => "Ruteo de pista",
++        "Turn into automation clip" => "Convertir en clip de automatización",
++        "Unassigned" => "Sin asignar",
++        "Unsorted" => "Sin ordenar",
++        "Use existing channel" => "Usar canal existente",
++        "User" => "Usuario",
++        "Value" => "Valor",
++        "Volume" => "Volumen",
++        "What would you like to record?" => "¿Qué quieres grabar?",
++        "Zoom in" => "Acercar",
++        "Zoom on selection" => "Zoom a la selección",
++        "Zoom out" => "Alejar",
++        "Abort" => "Anular",
++        "About Lemon Studio" => "Acerca de Lemon Studio",
++        "Absolute" => "Absoluto",
++        "Absolute / relative time" => "Tiempo absoluto / relativo",
++        "Accept the change" => "Aceptar el cambio",
++        "Add a channel" => "Añadir canal",
++        "Add effect" => "Añadir efecto",
++        "Add more tracks" => "Añadir más pistas",
++        "Add time marker" => "Añadir marcador",
++        "Advanced fill" => "Relleno avanzado",
++        "All" => "Todo",
++        "Animation refresh rate" => "Refresco de animación",
++        "Arm disk recording" => "Armar grabación a disco",
++        "Arranger options" => "Opciones de la canción",
++        "Ask what to record" => "Preguntar qué grabar",
++        "Audio clips" => "Clips de audio",
++        "Audio devices / mixer" => "Dispositivos de audio / mezclador",
++        "Audio input source" => "Entrada de audio",
++        "Audio output target" => "Salida de audio",
++        "Auto" => "Automático",
++        "Auto contrast text" => "Contraste de texto automático",
++        "Auto locate" => "Localizar automáticamente",
++        "Automatic" => "Automático",
++        "Automatic crossfades" => "Fundidos automáticos",
++        "Automatically check for updates" => "Buscar actualizaciones automáticamente",
++        "Automatically download program updates" => "Descargar actualizaciones automáticamente",
++        "Automation clips" => "Clips de automatización",
++        "Automation only" => "Solo automatización",
++        "Average quality" => "Calidad media",
++        "Avoid dropouts under load" => "Evitar cortes con mucha carga",
++        "Bank" => "Banco",
++        "Before" => "Antes",
++        "Blend recorded notes" => "Mezclar notas grabadas",
++        "Browser extra search folders" => "Carpetas extra del explorador",
++        "Browser name" => "Nombre en explorador",
++        "Browser options" => "Opciones del explorador",
++        "Browser preview track" => "Pista de vista previa",
++        "Center" => "Centro",
++        "Channel" => "Canal",
++        "Channel controls" => "Controles del canal",
++        "Channel options" => "Opciones del canal",
++        "Channel panning" => "Paneo del canal",
++        "Channel pitch" => "Tono del canal",
++        "Channel presets" => "Preajustes de canal",
++        "Channel states" => "Estados de canal",
++        "Channel volume" => "Volumen del canal",
++        "Classic" => "Clásico",
++        "Clear the search" => "Borrar búsqueda",
++        "Click to change" => "Clic para cambiar",
++        "Colorful mixer" => "Mezclador a color",
++        "Colorful waveforms" => "Ondas a color",
++        "Compact" => "Compacto",
++        "Compact plugin list" => "Lista compacta de plugins",
++        "Configure extra folders" => "Configurar carpetas extra",
++        "Date" => "Fecha",
++        "Delete all links" => "Borrar todos los enlaces",
++        "Disarm on stop" => "Desarmar al detener",
++        "Done" => "Listo",
++        "Drag and drop" => "Arrastrar y soltar",
++        "Drag to move" => "Arrastra para mover",
++        "Drag to resize" => "Arrastra para cambiar tamaño",
++        "Draw (P)" => "Dibujar (P)",
++        "Duration" => "Duración",
++        "End" => "Final",
++        "Equalizer" => "Ecualizador",
++        "Events" => "Eventos",
++        "Exit Lemon Studio" => "Salir",
++        "Expand folders" => "Abrir carpetas",
++        "External tools" => "Herramientas externas",
++        "Fast sample preview" => "Vista rápida de samples",
++        "Favorite" => "Favorito",
++        "Favorites" => "Favoritos",
++        "Filter cutoff" => "Corte del filtro",
++        "Filter resonance" => "Resonancia del filtro",
++        "Find next" => "Buscar siguiente",
++        "Find previous" => "Buscar anterior",
++        "Fine pitch" => "Afinación fina",
++        "Flip horizontally" => "Voltear horizontal",
++        "Flip vertically" => "Voltear vertical",
++        "Fold" => "Plegar",
++        "Full sample preview" => "Vista completa de samples",
++        "Generator" => "Generador",
++        "Ghost channels" => "Canales fantasma",
++        "Glue" => "Unir",
++        "Glue same notes" => "Unir notas iguales",
++        "Go to this step" => "Ir a este paso",
++        "Group notes" => "Agrupar notas",
++        "High" => "Alta",
++        "High quality / slowest" => "Alta calidad / más lento",
++        "High visibility" => "Alta visibilidad",
++        "Hint panel" => "Panel de ayuda",
++        "History" => "Historial",
++        "Horizontal scrolling speed" => "Velocidad de desplazamiento horizontal",
++        "Icons" => "Iconos",
++        "Installed" => "Instalados",
++        "Instrument rack (F6)" => "Instrumentos (F6)",
++        "Interval" => "Intervalo",
++        "Key / scale" => "Tono / escala",
++        "Key / scale restriction" => "Limitar a tono / escala",
++        "Keyboard" => "Teclado",
++        "Layer" => "Capa",
++        "Length" => "Duración",
++        "Less" => "Menos",
++        "Levels" => "Niveles",
++        "Lines between tracks" => "Líneas entre pistas",
++        "Load plugin tags" => "Cargar etiquetas de plugins",
++        "Loop mode" => "Modo bucle",
++        "Loop record" => "Grabar en bucle",
++        "Low" => "Baja",
++        "Low quality / fastest" => "Baja calidad / más rápido",
++        "Main GUI scaling" => "Escala de la interfaz",
++        "Main pitch" => "Tono general",
++        "Main volume" => "Volumen general",
++        "Maximum undo levels" => "Máximo de deshacer",
++        "Medium" => "Media",
++        "Menu bar" => "Barra de menú",
++        "Minimize" => "Minimizar",
++        "Mixer (F9)" => "Mezclador (F9)",
++        "Mixer layout" => "Distribución del mezclador",
++        "Mixer options" => "Opciones del mezclador",
++        "Mixer track" => "Pista del mezclador",
++        "Mode buttons" => "Botones de modo",
++        "Multithreaded instrument processing" => "Instrumentos en varios núcleos",
++        "Multithreaded mixer processing" => "Mezclador en varios núcleos",
++        "Mute / solo" => "Silenciar / solo",
++        "My projects" => "Mis proyectos",
++        "Next" => "Siguiente",
++        "No matches" => "Sin resultados",
++        "No plugin here" => "No hay plugin aquí",
++        "Note color" => "Color de nota",
++        "Note pan" => "Paneo de nota",
++        "Note properties" => "Propiedades de nota",
++        "Note velocity" => "Fuerza de nota",
++        "Notes" => "Notas",
++        "Notes and automation" => "Notas y automatización",
++        "Notes only" => "Solo notas",
++        "Nothing is being recorded" => "No se está grabando nada",
++        "Octave" => "Octava",
++        "Offset" => "Desfase",
++        "Only one" => "Solo uno",
++        "Open in Explorer" => "Abrir en el Explorador",
++        "Open in file manager" => "Abrir en archivos",
++        "Opened projects" => "Proyectos abiertos",
++        "Pan" => "Paneo",
++        "Path" => "Ruta",
++        "Pattern length" => "Duración del patrón",
++        "Pattern options" => "Opciones del patrón",
++        "Pattern picker" => "Selector de patrones",
++        "Phase" => "Fase",
++        "Piano roll options" => "Opciones del piano roll",
++        "Pick a pattern" => "Elegir patrón",
++        "Pick a template" => "Elegir plantilla",
++        "Pitch" => "Tono",
++        "Play / pause pattern" => "Reproducir / pausar patrón",
++        "Play the sample" => "Reproducir sample",
++        "Playback tracking" => "Seguir reproducción",
++        "Playlist track mode" => "Modo de pista",
++        "Plugin palette (F8)" => "Plugins (F8)",
++        "Plugin presets" => "Preajustes de plugins",
++        "Port" => "Puerto",
++        "Preferred format" => "Formato preferido",
++        "Previous" => "Anterior",
++        "Project data" => "Datos del proyecto",
++        "Project info (F11)" => "Información del proyecto (F11)",
++        "Quick legato" => "Legato rápido",
++        "Quick quantize" => "Cuantizar rápido",
++        "Quick record" => "Grabación rápida",
++        "Random" => "Aleatorio",
++        "Recording canceled" => "Grabación cancelada",
++        "Recording starts playback" => "Grabar inicia la reproducción",
++        "Release" => "Liberación",
++        "Remove from browser" => "Quitar del explorador",
++        "Remove short notes" => "Quitar notas cortas",
++        "Repeat" => "Repetir",
++        "Rescan plugins (fast)" => "Buscar plugins (rápido)",
++        "Rescan plugins with errors" => "Revisar plugins con errores",
++        "Reset every control" => "Restablecer todos los controles",
++        "Restore / maximize" => "Restaurar / maximizar",
++        "Reverse polarity" => "Invertir polaridad",
++        "Rotate left" => "Rotar a la izquierda",
++        "Rotate right" => "Rotar a la derecha",
++        "Row" => "Fila",
++        "Scale highlighting" => "Resaltar escala",
++        "Scroll" => "Desplazar",
++        "Select channel" => "Elegir canal",
++        "Select pattern" => "Elegir patrón",
++        "Select rendering folder" => "Carpeta de exportación",
++        "Send to selected channel" => "Enviar al canal elegido",
++        "Sensitivity" => "Sensibilidad",
++        "Sequence" => "Secuencia",
++        "Set as" => "Fijar como",
++        "Set loop point" => "Fijar punto de bucle",
++        "Shape" => "Forma",
++        "Show in Explorer" => "Mostrar en el Explorador",
++        "Show startup splash screen" => "Mostrar pantalla de carga",
++        "Show this section" => "Mostrar esta sección",
++        "Silent startup" => "Inicio silencioso",
++        "Slide up" => "Deslizar arriba",
++        "Smoothing" => "Suavizado",
++        "Song position" => "Posición de la canción",
++        "Space" => "Espacio",
++        "Speed" => "Velocidad",
++        "Split by instrument" => "Separar por instrumento",
++        "Split mixer tracks" => "Separar pistas del mezclador",
++        "Start" => "Inicio",
++        "Start on input" => "Empezar con la señal",
++        "Start time" => "Hora de inicio",
++        "Startup project" => "Proyecto al iniciar",
++        "Status bar" => "Barra de estado",
++        "Steps per beat" => "Pasos por tiempo",
++        "Stop (Space)" => "Detener (Espacio)",
++        "Stop the preview" => "Detener vista previa",
++        "Strength" => "Intensidad",
++        "System / miscellaneous" => "Sistema / varios",
++        "Tags" => "Etiquetas",
++        "Template" => "Plantilla",
++        "Tension" => "Tensión",
++        "Text" => "Texto",
++        "Time" => "Tiempo",
++        "Toolbar presets" => "Preajustes de barra",
++        "Toolbars scaling" => "Escala de barras",
++        "Track audio input" => "Entrada de audio de la pista",
++        "Track inspector" => "Inspector de pista",
++        "Transparent menus" => "Menús transparentes",
++        "Transparent windows" => "Ventanas transparentes",
++        "Transport" => "Transporte",
++        "Type to filter" => "Escribe para filtrar",
++        "Typing to piano keyboard" => "Teclado de PC como piano",
++        "Undo knob tweaks" => "Deshacer cambios de perillas",
++        "Unfold" => "Desplegar",
++        "Ungroup" => "Desagrupar",
++        "Updates and privacy" => "Actualizaciones y privacidad",
++        "User data folder" => "Carpeta de datos",
++        "Variation" => "Variación",
++        "Velocity" => "Fuerza",
++        "Vertical scrolling speed" => "Velocidad de desplazamiento vertical",
++        "Window buttons" => "Botones de ventana",
 +        _ => return s.into(),
 +    };
 +    format!("{es}{dots}").into()
