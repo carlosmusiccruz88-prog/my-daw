@@ -25,6 +25,8 @@ use crate::keys::KeyCode;
 use crate::piano::{self, Geom, Overlay, PianoState, Tool};
 use crate::transport::{State as TransportState, Transport};
 use crate::views;
+use crate::mixer::MCmd;
+use crate::playlist::Mark;
 
 /// Child windows. Playlist, Mixer and Piano roll float by default and can be moved, resized,
 /// minimized (title bar only) and maximized (filling the workspace); the Channel rack and the
@@ -5823,6 +5825,11 @@ impl App {
             match d {
                 Drag::Browser { item, label, m0, started } => self.browser_drag_move(label, m0, started, item),
                 Drag::SlotCopy { .. } => self.invalidate(),
+                Drag::SaveState { track } => {
+                    self.drag = None;
+                    let cmd = Cmd::Mixer(MCmd::SaveState(track));
+                    self.state.message = Some(crate::mixer::run(&mut self.state, cmd));
+                }
                 Drag::Pl(d) => {
                     if let Some(g) = self.pl_grid {
                         crate::playlist::drag_move(self, d, g);
