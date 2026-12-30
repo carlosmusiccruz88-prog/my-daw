@@ -30,7 +30,26 @@ fn slot_at(app: &App, x: f32, y: f32) -> Option<u8> {
 
 /// While the slot menu's "Save preset as..." is pressed (`armed`), the mouse leaving its row starts the drag of slot
 /// `key`: the menu closes and the hint names the plugin (§2). True when it started (the press is then disarmed).
+/// Also handles "Save mixer track state" from the track menu's File submenu (PlPopupSub).
 pub fn arm_move(app: &mut App, armed: Option<Action>) -> bool {
+    // Handle "Save mixer track state" from track menu's File submenu
+    if let Some(Action::PlPopupSub(i)) = armed {
+        let Some(item) = app.state.playlist.popup.as_ref().and_then(|p| p.items.get(i)) else { return false };
+        if let crate::mixer::MCmd::SaveState(n) = item.cmd {
+            let (x, y) = app.mouse;
+            // If the mouse is still over the same popup item, don't start the drag
+            if app.hits.iter().any(|h| h.action == Action::PlPopupSub(i) && h.rect.contains(x, y)) {
+                return false;
+            }
+            app.state.playlist.popup = None;
+            app.drag = Some(Drag::StateCopy { track: n });
+            app.hint = std::borrow::Cow::Owned(format!("Copying state from track {}", n));
+            app.invalidate();
+            return true;
+        }
+        // Not the SaveState item, fall through to false
+        return false;
+    }
     let Some(Action::PlPopup(i)) = armed else { return false };
     let Some(item) = app.state.playlist.popup.as_ref().and_then(|p| p.items.get(i)) else { return false };
     let crate::playlist::Cmd::Preset(crate::presets::PCmd::SaveAs(key)) = item.cmd else { return false };

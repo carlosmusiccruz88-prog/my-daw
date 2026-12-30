@@ -25,8 +25,6 @@ use crate::keys::KeyCode;
 use crate::piano::{self, Geom, Overlay, PianoState, Tool};
 use crate::transport::{State as TransportState, Transport};
 use crate::views;
-use crate::mixer::MCmd;
-use crate::playlist::Mark;
 
 /// Child windows. Playlist, Mixer and Piano roll float by default and can be moved, resized,
 /// minimized (title bar only) and maximized (filling the workspace); the Channel rack and the
@@ -138,6 +136,7 @@ pub enum Cursor {
     NsResize,
     NwseResize,
     NeswResize,
+    Hidden,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -984,6 +983,9 @@ pub enum Drag {
     /// The mixer slot menu's "Save preset as..." dragged out of the menu: a copy of slot `slot` of track `track` goes
     /// where it is released (spec: ui/mixer-selection.md §2, `crate::mixer::slot_drag`).
     SlotCopy { track: u16, slot: u8 },
+    /// Left button held on "Save mixer track state" from the track menu, dragged to another bus: copies all plugins/state
+    /// from track `track` to the destination bus.
+    StateCopy { track: u16 },
     Tempo { y0: f32, t0: f64, step: f64 },
     /// The song position slider's handle (`dx` = grab offset from its centre), or the button held on its track (the
     /// next step is due at `next`) (spec: ui/song-position-slider.md §3).
@@ -5569,6 +5571,10 @@ impl App {
             SAct::Button(views::settings::FIX_TEXT) => self.theme_fix_text(),
             // Theme ▸ Adjustments (spec: ui/theme-presets.md §C).
             SAct::ThemeKnob(i) => return self.theme_knob_press(usize::from(i)),
+            SAct::SkinTone(which) => {
+                crate::skin::nudge(which);
+                self.invalidate();
+            }
             SAct::Swatch(i, part) => {
                 let r = self.hits.iter().rev().find(|h| h.action == Action::Settings(SAct::Swatch(i, part))).map(|h| h.rect);
                 let (i, part) = (usize::from(i), usize::from(part));
@@ -5825,11 +5831,7 @@ impl App {
             match d {
                 Drag::Browser { item, label, m0, started } => self.browser_drag_move(label, m0, started, item),
                 Drag::SlotCopy { .. } => self.invalidate(),
-                Drag::SaveState { track } => {
-                    self.drag = None;
-                    let cmd = Cmd::Mixer(MCmd::SaveState(track));
-                    self.state.message = Some(crate::mixer::run(&mut self.state, cmd));
-                }
+                Drag::StateCopy { .. } => self.invalidate(),
                 Drag::Pl(d) => {
                     if let Some(g) = self.pl_grid {
                         crate::playlist::drag_move(self, d, g);
@@ -6439,6 +6441,7 @@ impl App {
                     | Action::PlPickTab(_)
                     | Action::PlPickAdd
                     | Action::PlPopup(_)
+                    | Action::PlPopupSub(_)
                     | Action::RackSpeaker
                     | Action::RackLoop
                     | Action::RackGraph
@@ -6467,6 +6470,20 @@ impl App {
         self.pressed = action.clone();
         self.armed = None;
         self.armed_right = None;
+        if crate::palette_dlg::get().is_some() {
+            if let Some((n, color)) = crate::palette_dlg::click(self.state.screen, x, y) {
+                let _ = crate::mixer::run(self, crate::mixer::MCmd::Color(n, color));
+            }
+            return;
+        }
+        // La ventana "Consolidar pista" toma todos los clics mientras está abierta.
+        if crate::cons_dlg::get().is_some() {
+            let has_range = crate::cons_dlg::get().is_some_and(|d| crate::playlist::has_selection(&self.state, d.track));
+            if let crate::cons_dlg::Hit::Start(d) = crate::cons_dlg::click(self.state.screen, x, y, has_range) {
+                let _ = crate::playlist::consolidate_track(self, d);
+            }
+            return;
+        }
         // A dialog takes every click (spec: ui/dialogs.md §3).
         if self.modal_open() {
             // The time signature dialog's value list (the app's popup) takes its own; a click anywhere else closes it.
@@ -6628,6 +6645,9 @@ impl App {
         }
         if matches!((&self.drag, &self.hover), (Some(Drag::BrowserSplit { .. }), _) | (None, Some(Action::BrowserSplitter))) {
             return Cursor::EwResize;
+        }
+        if matches!(self.drag, Some(Drag::StateCopy { .. })) {
+            return Cursor::Hidden;
         }
         let edges = match (&self.drag, &self.hover) {
             (Some(Drag::RackResize { edges, .. }), _) => *edges,
@@ -7145,6 +7165,12 @@ impl App {
             self.drag = None;
             self.hint = std::borrow::Cow::Borrowed("");
             self.state.message = crate::mixer::slot_drag::drop_slot(self, track, slot);
+            return self.invalidate();
+        }
+        if let Some(Drag::StateCopy { track }) = self.drag.clone() {
+            self.drag = None;
+            self.hint = std::borrow::Cow::Borrowed("");
+            self.state.message = crate::mixer::drop_state(self, track);
             return self.invalidate();
         }
         if let Some(Drag::Pl(d)) = self.drag.clone() {

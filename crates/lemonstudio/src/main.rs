@@ -57,6 +57,7 @@ struct Shell {
     /// The held cursor's window: a detached window's (`detached_win`), or the main window's (`None`).
     lock_on: Option<app::Win>,
     cursor: app::Cursor,
+    hidden: bool,
     /// Main-window border in device pixels (left, top, right, bottom); zero when maximized.
     inset: (u32, u32, u32, u32),
     /// The border edge under the mouse (drags resize the OS window).
@@ -447,6 +448,12 @@ impl Shell {
         };
         if c != self.cursor {
             self.cursor = c;
+            // Hide the system cursor when the app wants a hidden cursor (e.g., during drags)
+            let hidden = matches!(c, app::Cursor::Hidden);
+            if hidden != self.hidden {
+                self.hidden = hidden;
+                window.set_cursor_visible(!hidden);
+            }
             window.set_cursor(match c {
                 app::Cursor::Default => CursorIcon::Default,
                 app::Cursor::EwResize => CursorIcon::EwResize,
@@ -621,7 +628,7 @@ impl ApplicationHandler for Shell {
         }
         splash::step(&self.splash, splash::WINDOW, "Opening the main window");
         let attrs = Window::default_attributes()
-            .with_title(version::NAME)
+            .with_title("Raptor Studio")
             .with_decorations(false)
             .with_inner_size(LogicalSize::new(1920.0, 1080.0))
             // Layouts are measured at 1920x1080 and are not responsive yet; below this they break.
@@ -1937,6 +1944,7 @@ pub fn run() {
         pointer_locked: false,
         lock_on: None,
         cursor: app::Cursor::Default,
+        hidden: false,
         inset: (0, 0, 0, 0),
         edge: None,
         grab: None,

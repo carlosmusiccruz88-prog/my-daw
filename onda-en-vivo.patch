@@ -12,10 +12,31 @@ index 43c84ec196f1a9b859b44fc48372430b2e82f24f..45c66508a37acef2d121549f83a1223b
      let script = out_dir.join("lemonstudio.rc");
      std::fs::write(&script, resource_script(&ico, &version, name)).expect("resource script");
 diff --git a/crates/lemonstudio/src/main.rs b/crates/lemonstudio/src/main.rs
-index bd94598d4bf1e54266ef0219df9181681f9e820b..312e74043309486e734eb6c0c81abfba03dc9aff 100644
+index bd94598d4bf1e54266ef0219df9181681f9e820b..8640cdbe3b8e6c702922d5f07f5f4429a1d184ba 100644
 --- a/crates/lemonstudio/src/main.rs
 +++ b/crates/lemonstudio/src/main.rs
-@@ -621,7 +621,7 @@ impl ApplicationHandler for Shell {
+@@ -57,6 +57,7 @@ struct Shell {
+     /// The held cursor's window: a detached window's (`detached_win`), or the main window's (`None`).
+     lock_on: Option<app::Win>,
+     cursor: app::Cursor,
++    hidden: bool,
+     /// Main-window border in device pixels (left, top, right, bottom); zero when maximized.
+     inset: (u32, u32, u32, u32),
+     /// The border edge under the mouse (drags resize the OS window).
+@@ -447,6 +448,12 @@ impl Shell {
+         };
+         if c != self.cursor {
+             self.cursor = c;
++            // Hide the system cursor when the app wants a hidden cursor (e.g., during drags)
++            let hidden = matches!(c, app::Cursor::Hidden);
++            if hidden != self.hidden {
++                self.hidden = hidden;
++                window.set_cursor_visible(!hidden);
++            }
+             window.set_cursor(match c {
+                 app::Cursor::Default => CursorIcon::Default,
+                 app::Cursor::EwResize => CursorIcon::EwResize,
+@@ -621,7 +628,7 @@ impl ApplicationHandler for Shell {
          }
          splash::step(&self.splash, splash::WINDOW, "Opening the main window");
          let attrs = Window::default_attributes()
@@ -24,6 +45,14 @@ index bd94598d4bf1e54266ef0219df9181681f9e820b..312e74043309486e734eb6c0c81abfba
              .with_decorations(false)
              .with_inner_size(LogicalSize::new(1920.0, 1080.0))
              // Layouts are measured at 1920x1080 and are not responsive yet; below this they break.
+@@ -1937,6 +1944,7 @@ pub fn run() {
+         pointer_locked: false,
+         lock_on: None,
+         cursor: app::Cursor::Default,
++        hidden: false,
+         inset: (0, 0, 0, 0),
+         edge: None,
+         grab: None,
 diff --git a/crates/lemonstudio/src/raptor.wav b/crates/lemonstudio/src/raptor.wav
 new file mode 100644
 index 0000000000000000000000000000000000000000..f7d9c48758ca09d1f3b4a1e1bad153bb673e705c
@@ -270493,10 +270522,28 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..f0fa318138e1da5e3471fb2b651e9dc148397135 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..0013e56a18a63170cd77471999962aad2edf68e5 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
-@@ -5567,6 +5567,10 @@ impl App {
+@@ -136,6 +136,7 @@ pub enum Cursor {
+     NsResize,
+     NwseResize,
+     NeswResize,
++    Hidden,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+@@ -982,6 +983,9 @@ pub enum Drag {
+     /// The mixer slot menu's "Save preset as..." dragged out of the menu: a copy of slot `slot` of track `track` goes
+     /// where it is released (spec: ui/mixer-selection.md §2, `crate::mixer::slot_drag`).
+     SlotCopy { track: u16, slot: u8 },
++    /// Left button held on "Save mixer track state" from the track menu, dragged to another bus: copies all plugins/state
++    /// from track `track` to the destination bus.
++    StateCopy { track: u16 },
+     Tempo { y0: f32, t0: f64, step: f64 },
+     /// The song position slider's handle (`dx` = grab offset from its centre), or the button held on its track (the
+     /// next step is due at `next`) (spec: ui/song-position-slider.md §3).
+@@ -5567,6 +5571,10 @@ impl App {
              SAct::Button(views::settings::FIX_TEXT) => self.theme_fix_text(),
              // Theme ▸ Adjustments (spec: ui/theme-presets.md §C).
              SAct::ThemeKnob(i) => return self.theme_knob_press(usize::from(i)),
@@ -270507,7 +270554,23 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..f0fa318138e1da5e3471fb2b651e9dc1
              SAct::Swatch(i, part) => {
                  let r = self.hits.iter().rev().find(|h| h.action == Action::Settings(SAct::Swatch(i, part))).map(|h| h.rect);
                  let (i, part) = (usize::from(i), usize::from(part));
-@@ -6460,6 +6464,20 @@ impl App {
+@@ -5823,6 +5831,7 @@ impl App {
+             match d {
+                 Drag::Browser { item, label, m0, started } => self.browser_drag_move(label, m0, started, item),
+                 Drag::SlotCopy { .. } => self.invalidate(),
++                Drag::StateCopy { .. } => self.invalidate(),
+                 Drag::Pl(d) => {
+                     if let Some(g) = self.pl_grid {
+                         crate::playlist::drag_move(self, d, g);
+@@ -6432,6 +6441,7 @@ impl App {
+                     | Action::PlPickTab(_)
+                     | Action::PlPickAdd
+                     | Action::PlPopup(_)
++                    | Action::PlPopupSub(_)
+                     | Action::RackSpeaker
+                     | Action::RackLoop
+                     | Action::RackGraph
+@@ -6460,6 +6470,20 @@ impl App {
          self.pressed = action.clone();
          self.armed = None;
          self.armed_right = None;
@@ -270528,6 +270591,29 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..f0fa318138e1da5e3471fb2b651e9dc1
          // A dialog takes every click (spec: ui/dialogs.md §3).
          if self.modal_open() {
              // The time signature dialog's value list (the app's popup) takes its own; a click anywhere else closes it.
+@@ -6622,6 +6646,9 @@ impl App {
+         if matches!((&self.drag, &self.hover), (Some(Drag::BrowserSplit { .. }), _) | (None, Some(Action::BrowserSplitter))) {
+             return Cursor::EwResize;
+         }
++        if matches!(self.drag, Some(Drag::StateCopy { .. })) {
++            return Cursor::Hidden;
++        }
+         let edges = match (&self.drag, &self.hover) {
+             (Some(Drag::RackResize { edges, .. }), _) => *edges,
+             (None, Some(Action::RackResize(e))) => *e,
+@@ -7140,6 +7167,12 @@ impl App {
+             self.state.message = crate::mixer::slot_drag::drop_slot(self, track, slot);
+             return self.invalidate();
+         }
++        if let Some(Drag::StateCopy { track }) = self.drag.clone() {
++            self.drag = None;
++            self.hint = std::borrow::Cow::Borrowed("");
++            self.state.message = crate::mixer::drop_state(self, track);
++            return self.invalidate();
++        }
+         if let Some(Drag::Pl(d)) = self.drag.clone() {
+             self.drag = None;
+             if let Some(g) = self.pl_grid {
 diff --git a/crates/os-app/src/centro.rgba b/crates/os-app/src/centro.rgba
 new file mode 100644
 index 0000000000000000000000000000000000000000..c0002696de1375980d184960ab735fb67fbb221f
@@ -272992,10 +273078,81 @@ index d12b72064cc3a2eae1411b62411b7a572b775677..197539490b72d851b5b5bba90cfc1021
  pub mod floating;
  pub mod filedlg;
 diff --git a/crates/os-app/src/mixer.rs b/crates/os-app/src/mixer.rs
-index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..88129ec7b27c4c8b07c836cf417874fa975a8b85 100644
+index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..464ea93299a66825c9b45bf88c31e21f283e1bb8 100644
 --- a/crates/os-app/src/mixer.rs
 +++ b/crates/os-app/src/mixer.rs
-@@ -1264,6 +1264,7 @@ fn track_items(s: &State, n: u16) -> Vec<PItem> {
+@@ -1192,6 +1192,70 @@ fn state_taken(s: &State, n: u16, path: &std::path::Path) -> String {
+     format!("{} takes the mixer track state \"{file}\"", name(&s.session, n))
+ }
+ 
++/// Copies the mixer track state from track `from` to a destination strip or selected tracks.
++/// Returns a message describing what happened, or `None` if nothing was done.
++fn drop_state(app: &mut App, from: u16) -> Option<String> {
++    let (x, y) = app.mouse;
++    let to = crate::mixer::strip_at(app, x, y)?;
++    // Don't copy to the same track or to the master (index 0)
++    if to == from || to == 0 {
++        return Some(format!("Can't copy mixer track state to the same track or master"));
++    }
++    let s = &mut app.state;
++    let tracks: Vec<u16> = if crate::mixer::in_group(s, to) {
++        // Multi-selection: copy to all selected tracks except the source
++        let selected = crate::mixer::selected(s).into_iter().filter(|&t| t != from).collect();
++        if selected.is_empty() {
++            return Some("No other tracks selected".into());
++        }
++        selected.collect()
++    } else {
++        vec![to]
++    };
++    // Capture the TrackState from the source track
++    let mut proj = s.session.project.clone();
++    crate::project_plugins::store_hosted(&mut proj, &s.session.plugins);
++    if let Some(m) = proj.mixer.iter().find(|m| m.index == from) {
++        let st = crate::mixer_state::TrackState::of(m);
++        // Apply to each destination track
++        let mut cmds = Vec::new();
++        for to_track in &tracks {
++            if let Some(m2) = proj.mixer.iter().find(|m| m.index == *to_track) {
++                // Clear existing slots 0-9
++                for k in 0..10u8 {
++                    if m2.slots[usize::from(k)].is_some() {
++                        cmds.push(crate::Command::RemoveEffect { track: crate::mixer::id_of(&proj, *to_track)?, slot: k });
++                    }
++                }
++                // Apply the state (name, color, volume, pan, etc.)
++                st.apply(m2, false);
++                // Add the plugins back with their states
++                for (k, (p, on, mix, cpu)) in m.slots.iter().enumerate() {
++                    if let Some(p) = p {
++                        let index = proj.session.plugins.effect_index(&p.name).unwrap_or(0);
++                        cmds.push(crate::Command::AddEffect { track: id_of(&proj, *to_track)?, slot: Some(k as u16), plugin: p.name.clone() });
++                        // Store the plugin state
++                        let fx_key = crate::plugins::fx_key(*to_track, k as u16);
++                        // The state is already in the slot via TrackState::apply, but we need to ensure it's hosted
++                    }
++                }
++            }
++        }
++        if let Err(e) = crate::control_ui::command(s, "Copy mixer track state", None, cmds) {
++            return Some(e);
++        }
++        // Show message for first track
++        let first = tracks.first().copied().unwrap_or(0);
++        if let Some(m) = proj.mixer.iter().find(|m| m.index == first) {
++            Some(format!("{} takes the mixer track state", crate::mixer::name(s, first)))
++        } else {
++            None
++        }
++    } else {
++        None
++    }
++}
++
+ /// Shift+wheel over track `n`'s strip: it becomes the only selected track and moves one place per notch, left for
+ /// `notches` > 0, as Move left / right do. While the mouse stays still, more notches move the same track, which has left
+ /// the cursor.
+@@ -1264,6 +1328,7 @@ fn track_items(s: &State, n: u16) -> Vec<PItem> {
      let in_group = |it: PItem| if grouped { it } else { it.off() };
      vec![
          PItem::new("Rename, color and icon...", mx(MCmd::Rename(n))).key("F2"),
@@ -273003,6 +273160,37 @@ index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..88129ec7b27c4c8b07c836cf417874fa
          PItem::sub("Change color...", colors),
          PItem::new("Random color", mx(MCmd::RandomColor(n))),
          // Greyed with one track selected, as in the original's menu (§6.1); with several it is Lemon Studio's version of
+diff --git a/crates/os-app/src/mixer/slot_drag.rs b/crates/os-app/src/mixer/slot_drag.rs
+index 95bba2de3321c192fbb2abb87dfe1cb488067b8e..4cdaa1b13b6a04eed5b41c3afe88a0eef2b733a4 100644
+--- a/crates/os-app/src/mixer/slot_drag.rs
++++ b/crates/os-app/src/mixer/slot_drag.rs
+@@ -30,7 +30,26 @@ fn slot_at(app: &App, x: f32, y: f32) -> Option<u8> {
+ 
+ /// While the slot menu's "Save preset as..." is pressed (`armed`), the mouse leaving its row starts the drag of slot
+ /// `key`: the menu closes and the hint names the plugin (§2). True when it started (the press is then disarmed).
++/// Also handles "Save mixer track state" from the track menu's File submenu (PlPopupSub).
+ pub fn arm_move(app: &mut App, armed: Option<Action>) -> bool {
++    // Handle "Save mixer track state" from track menu's File submenu
++    if let Some(Action::PlPopupSub(i)) = armed {
++        let Some(item) = app.state.playlist.popup.as_ref().and_then(|p| p.items.get(i)) else { return false };
++        if let crate::mixer::MCmd::SaveState(n) = item.cmd {
++            let (x, y) = app.mouse;
++            // If the mouse is still over the same popup item, don't start the drag
++            if app.hits.iter().any(|h| h.action == Action::PlPopupSub(i) && h.rect.contains(x, y)) {
++                return false;
++            }
++            app.state.playlist.popup = None;
++            app.drag = Some(Drag::StateCopy { track: n });
++            app.hint = std::borrow::Cow::Owned(format!("Copying state from track {}", n));
++            app.invalidate();
++            return true;
++        }
++        // Not the SaveState item, fall through to false
++        return false;
++    }
+     let Some(Action::PlPopup(i)) = armed else { return false };
+     let Some(item) = app.state.playlist.popup.as_ref().and_then(|p| p.items.get(i)) else { return false };
+     let crate::playlist::Cmd::Preset(crate::presets::PCmd::SaveAs(key)) = item.cmd else { return false };
 diff --git a/crates/os-app/src/palette_dlg.rs b/crates/os-app/src/palette_dlg.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..e762131b8632b0f2d0872ad19b94b011502f41b4

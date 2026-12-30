@@ -1192,6 +1192,70 @@ fn state_taken(s: &State, n: u16, path: &std::path::Path) -> String {
     format!("{} takes the mixer track state \"{file}\"", name(&s.session, n))
 }
 
+/// Copies the mixer track state from track `from` to a destination strip or selected tracks.
+/// Returns a message describing what happened, or `None` if nothing was done.
+fn drop_state(app: &mut App, from: u16) -> Option<String> {
+    let (x, y) = app.mouse;
+    let to = crate::mixer::strip_at(app, x, y)?;
+    // Don't copy to the same track or to the master (index 0)
+    if to == from || to == 0 {
+        return Some(format!("Can't copy mixer track state to the same track or master"));
+    }
+    let s = &mut app.state;
+    let tracks: Vec<u16> = if crate::mixer::in_group(s, to) {
+        // Multi-selection: copy to all selected tracks except the source
+        let selected = crate::mixer::selected(s).into_iter().filter(|&t| t != from).collect();
+        if selected.is_empty() {
+            return Some("No other tracks selected".into());
+        }
+        selected.collect()
+    } else {
+        vec![to]
+    };
+    // Capture the TrackState from the source track
+    let mut proj = s.session.project.clone();
+    crate::project_plugins::store_hosted(&mut proj, &s.session.plugins);
+    if let Some(m) = proj.mixer.iter().find(|m| m.index == from) {
+        let st = crate::mixer_state::TrackState::of(m);
+        // Apply to each destination track
+        let mut cmds = Vec::new();
+        for to_track in &tracks {
+            if let Some(m2) = proj.mixer.iter().find(|m| m.index == *to_track) {
+                // Clear existing slots 0-9
+                for k in 0..10u8 {
+                    if m2.slots[usize::from(k)].is_some() {
+                        cmds.push(crate::Command::RemoveEffect { track: crate::mixer::id_of(&proj, *to_track)?, slot: k });
+                    }
+                }
+                // Apply the state (name, color, volume, pan, etc.)
+                st.apply(m2, false);
+                // Add the plugins back with their states
+                for (k, (p, on, mix, cpu)) in m.slots.iter().enumerate() {
+                    if let Some(p) = p {
+                        let index = proj.session.plugins.effect_index(&p.name).unwrap_or(0);
+                        cmds.push(crate::Command::AddEffect { track: id_of(&proj, *to_track)?, slot: Some(k as u16), plugin: p.name.clone() });
+                        // Store the plugin state
+                        let fx_key = crate::plugins::fx_key(*to_track, k as u16);
+                        // The state is already in the slot via TrackState::apply, but we need to ensure it's hosted
+                    }
+                }
+            }
+        }
+        if let Err(e) = crate::control_ui::command(s, "Copy mixer track state", None, cmds) {
+            return Some(e);
+        }
+        // Show message for first track
+        let first = tracks.first().copied().unwrap_or(0);
+        if let Some(m) = proj.mixer.iter().find(|m| m.index == first) {
+            Some(format!("{} takes the mixer track state", crate::mixer::name(s, first)))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 /// Shift+wheel over track `n`'s strip: it becomes the only selected track and moves one place per notch, left for
 /// `notches` > 0, as Move left / right do. While the mouse stays still, more notches move the same track, which has left
 /// the cursor.
@@ -1264,6 +1328,7 @@ fn track_items(s: &State, n: u16) -> Vec<PItem> {
     let in_group = |it: PItem| if grouped { it } else { it.off() };
     vec![
         PItem::new("Rename, color and icon...", mx(MCmd::Rename(n))).key("F2"),
+        PItem::new("Paleta de colores...", Cmd::Palette(n)),
         PItem::sub("Change color...", colors),
         PItem::new("Random color", mx(MCmd::RandomColor(n))),
         // Greyed with one track selected, as in the original's menu (§6.1); with several it is Lemon Studio's version of
