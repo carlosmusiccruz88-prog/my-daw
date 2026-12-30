@@ -11,8 +11,21 @@ index 43c84ec196f1a9b859b44fc48372430b2e82f24f..45c66508a37acef2d121549f83a1223b
      let ico = std::path::absolute(ico).expect("icon path");
      let script = out_dir.join("lemonstudio.rc");
      std::fs::write(&script, resource_script(&ico, &version, name)).expect("resource script");
+diff --git a/crates/lemonstudio/src/detached_win.rs b/crates/lemonstudio/src/detached_win.rs
+index cc6c12cd2b31d50dc2fd1b60d09687a12af45834..8d355006a70cc10309069a567910af442b75fb0c 100644
+--- a/crates/lemonstudio/src/detached_win.rs
++++ b/crates/lemonstudio/src/detached_win.rs
+@@ -219,7 +219,7 @@ impl Shell {
+                 if c != d.cursor {
+                     d.cursor = c;
+                     d.window.set_cursor(match c {
+-                        app::Cursor::Default => CursorIcon::Default,
++                        app::Cursor::Default | app::Cursor::Hidden => CursorIcon::Default,
+                         app::Cursor::EwResize => CursorIcon::EwResize,
+                         app::Cursor::NsResize => CursorIcon::NsResize,
+                         app::Cursor::NwseResize => CursorIcon::NwseResize,
 diff --git a/crates/lemonstudio/src/main.rs b/crates/lemonstudio/src/main.rs
-index bd94598d4bf1e54266ef0219df9181681f9e820b..8640cdbe3b8e6c702922d5f07f5f4429a1d184ba 100644
+index bd94598d4bf1e54266ef0219df9181681f9e820b..8002b519ac44a4a50dcd68e5a931d4c98d42501f 100644
 --- a/crates/lemonstudio/src/main.rs
 +++ b/crates/lemonstudio/src/main.rs
 @@ -57,6 +57,7 @@ struct Shell {
@@ -23,7 +36,7 @@ index bd94598d4bf1e54266ef0219df9181681f9e820b..8640cdbe3b8e6c702922d5f07f5f4429
      /// Main-window border in device pixels (left, top, right, bottom); zero when maximized.
      inset: (u32, u32, u32, u32),
      /// The border edge under the mouse (drags resize the OS window).
-@@ -447,6 +448,12 @@ impl Shell {
+@@ -447,8 +448,14 @@ impl Shell {
          };
          if c != self.cursor {
              self.cursor = c;
@@ -34,8 +47,11 @@ index bd94598d4bf1e54266ef0219df9181681f9e820b..8640cdbe3b8e6c702922d5f07f5f4429
 +                window.set_cursor_visible(!hidden);
 +            }
              window.set_cursor(match c {
-                 app::Cursor::Default => CursorIcon::Default,
+-                app::Cursor::Default => CursorIcon::Default,
++                app::Cursor::Default | app::Cursor::Hidden => CursorIcon::Default,
                  app::Cursor::EwResize => CursorIcon::EwResize,
+                 app::Cursor::NsResize => CursorIcon::NsResize,
+                 app::Cursor::NwseResize => CursorIcon::NwseResize,
 @@ -621,7 +628,7 @@ impl ApplicationHandler for Shell {
          }
          splash::step(&self.splash, splash::WINDOW, "Opening the main window");
@@ -270522,7 +270538,7 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..0013e56a18a63170cd77471999962aad2edf68e5 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da377993c8 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -270543,7 +270559,79 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..0013e56a18a63170cd77471999962aad
      Tempo { y0: f32, t0: f64, step: f64 },
      /// The song position slider's handle (`dx` = grab offset from its centre), or the button held on its track (the
      /// next step is due at `next`) (spec: ui/song-position-slider.md §3).
-@@ -5567,6 +5571,10 @@ impl App {
+@@ -4545,6 +4549,60 @@ impl App {
+         }
+     }
+ 
++    /// Paints the raptor claw that replaces the pointer while a mixer track state is dragged
++    /// ([`Drag::StateCopy`]); the main talon's tip sits at the pointer hotspot.
++    fn paint_state_copy_claw(&self, canvas: &mut Canvas) {
++        let (x, y) = self.mouse;
++        let dark = os_ui::Color::rgb(0x20280f);
++        let skin = os_ui::Color::rgb(0x8fae3e);
++        let hi = os_ui::Color::rgb(0xc9dd6e);
++        let horn = os_ui::Color::rgb(0xf3ecc9);
++        // One curved, tapered talon along a quadratic curve base -> control -> tip.
++        fn talon(c: &mut Canvas, bx: f32, by: f32, cx: f32, cy: f32, tx: f32, ty: f32, w0: f32, w1: f32, col: os_ui::Color) {
++            const N: usize = 9;
++            let mut left = Vec::with_capacity(N + 1);
++            let mut right = Vec::with_capacity(N + 1);
++            for i in 0..=N {
++                let t = i as f32 / N as f32;
++                let u = 1.0 - t;
++                let px = u * u * bx + 2.0 * u * t * cx + t * t * tx;
++                let py = u * u * by + 2.0 * u * t * cy + t * t * ty;
++                let dx = 2.0 * u * (cx - bx) + 2.0 * t * (tx - cx);
++                let dy = 2.0 * u * (cy - by) + 2.0 * t * (ty - cy);
++                let len = (dx * dx + dy * dy).sqrt().max(0.001);
++                let (nx, ny) = (-dy / len, dx / len);
++                let w = w0 * (1.0 - t) + w1 * t;
++                left.push((px + nx * w * 0.5, py + ny * w * 0.5));
++                right.push((px - nx * w * 0.5, py - ny * w * 0.5));
++            }
++            let mut poly = left;
++            right.reverse();
++            poly.extend(right);
++            c.fill_polygon(&poly, col);
++        }
++        // Palm / knuckle behind the talons.
++        canvas.fill_circle(x - 15.0, y - 23.0, 10.5, dark);
++        canvas.fill_circle(x - 15.0, y - 23.0, 8.5, skin);
++        // Three talons fanning up-left from the pointer tip (offsets relative to the hotspot).
++        let blades: [(f32, f32, f32, f32, f32, f32, f32, f32); 3] = [
++            (-10.0, -21.0, -3.0, -12.0, 0.0, 1.0, 8.0, 0.8),
++            (-15.0, -20.0, -10.0, -10.0, -7.0, 3.0, 7.0, 0.8),
++            (-19.0, -23.0, -17.0, -12.0, -16.0, -3.0, 6.0, 0.8),
++        ];
++        // Dark outline blades, then the skin blades and a pale horn tip on each.
++        for (bx, by, cx, cy, tx, ty, w0, w1) in blades {
++            talon(canvas, x + bx, y + by, x + cx, y + cy, x + tx, y + ty, w0 + 2.2, w1 + 1.4, dark);
++        }
++        for (bx, by, cx, cy, tx, ty, w0, w1) in blades {
++            talon(canvas, x + bx, y + by, x + cx, y + cy, x + tx, y + ty, w0, w1, skin);
++            canvas.fill_circle(x + tx, y + ty, 1.7, horn);
++        }
++        // Knuckle scales / highlights.
++        canvas.fill_circle(x - 18.0, y - 26.0, 1.7, hi);
++        canvas.fill_circle(x - 13.0, y - 28.0, 1.5, hi);
++        canvas.fill_circle(x - 10.5, y - 23.0, 1.2, hi);
++    }
++
+     pub fn paint_region(&mut self, canvas: &mut Canvas, damage: Option<&[Rect]>) {
+         self.state.note_closed_menus();
+         let dragging = self.drag.is_some();
+@@ -4643,6 +4701,10 @@ impl App {
+             let hover = crate::export_abort::button_rect(canvas.size()).contains(self.mouse.0, self.mouse.1);
+             crate::export_abort::paint(canvas, &self.theme.colors, hover);
+         }
++        // The raptor claw is the pointer while a mixer track state is dragged to another bus.
++        if matches!(self.drag, Some(Drag::StateCopy { .. })) {
++            self.paint_state_copy_claw(canvas);
++        }
+     }
+ 
+     /// Repaint the piano roll body (note edits change the grid, overview and velocity panel).
+@@ -5567,6 +5629,10 @@ impl App {
              SAct::Button(views::settings::FIX_TEXT) => self.theme_fix_text(),
              // Theme ▸ Adjustments (spec: ui/theme-presets.md §C).
              SAct::ThemeKnob(i) => return self.theme_knob_press(usize::from(i)),
@@ -270554,7 +270642,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..0013e56a18a63170cd77471999962aad
              SAct::Swatch(i, part) => {
                  let r = self.hits.iter().rev().find(|h| h.action == Action::Settings(SAct::Swatch(i, part))).map(|h| h.rect);
                  let (i, part) = (usize::from(i), usize::from(part));
-@@ -5823,6 +5831,7 @@ impl App {
+@@ -5823,6 +5889,7 @@ impl App {
              match d {
                  Drag::Browser { item, label, m0, started } => self.browser_drag_move(label, m0, started, item),
                  Drag::SlotCopy { .. } => self.invalidate(),
@@ -270562,7 +270650,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..0013e56a18a63170cd77471999962aad
                  Drag::Pl(d) => {
                      if let Some(g) = self.pl_grid {
                          crate::playlist::drag_move(self, d, g);
-@@ -6432,6 +6441,7 @@ impl App {
+@@ -6432,6 +6499,7 @@ impl App {
                      | Action::PlPickTab(_)
                      | Action::PlPickAdd
                      | Action::PlPopup(_)
@@ -270570,7 +270658,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..0013e56a18a63170cd77471999962aad
                      | Action::RackSpeaker
                      | Action::RackLoop
                      | Action::RackGraph
-@@ -6460,6 +6470,20 @@ impl App {
+@@ -6460,6 +6528,20 @@ impl App {
          self.pressed = action.clone();
          self.armed = None;
          self.armed_right = None;
@@ -270591,7 +270679,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..0013e56a18a63170cd77471999962aad
          // A dialog takes every click (spec: ui/dialogs.md §3).
          if self.modal_open() {
              // The time signature dialog's value list (the app's popup) takes its own; a click anywhere else closes it.
-@@ -6622,6 +6646,9 @@ impl App {
+@@ -6622,6 +6704,9 @@ impl App {
          if matches!((&self.drag, &self.hover), (Some(Drag::BrowserSplit { .. }), _) | (None, Some(Action::BrowserSplitter))) {
              return Cursor::EwResize;
          }
@@ -270601,7 +270689,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..0013e56a18a63170cd77471999962aad
          let edges = match (&self.drag, &self.hover) {
              (Some(Drag::RackResize { edges, .. }), _) => *edges,
              (None, Some(Action::RackResize(e))) => *e,
-@@ -7140,6 +7167,12 @@ impl App {
+@@ -7140,6 +7225,12 @@ impl App {
              self.state.message = crate::mixer::slot_drag::drop_slot(self, track, slot);
              return self.invalidate();
          }
@@ -273078,81 +273166,39 @@ index d12b72064cc3a2eae1411b62411b7a572b775677..197539490b72d851b5b5bba90cfc1021
  pub mod floating;
  pub mod filedlg;
 diff --git a/crates/os-app/src/mixer.rs b/crates/os-app/src/mixer.rs
-index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..464ea93299a66825c9b45bf88c31e21f283e1bb8 100644
+index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..d1fb0ae5e23a02a2c389d4122f501b1838f50ae8 100644
 --- a/crates/os-app/src/mixer.rs
 +++ b/crates/os-app/src/mixer.rs
-@@ -1192,6 +1192,70 @@ fn state_taken(s: &State, n: u16, path: &std::path::Path) -> String {
+@@ -1192,6 +1192,28 @@ fn state_taken(s: &State, n: u16, path: &std::path::Path) -> String {
      format!("{} takes the mixer track state \"{file}\"", name(&s.session, n))
  }
  
-+/// Copies the mixer track state from track `from` to a destination strip or selected tracks.
-+/// Returns a message describing what happened, or `None` if nothing was done.
-+fn drop_state(app: &mut App, from: u16) -> Option<String> {
++/// Left-drag from "Save mixer track state" released over another strip: the source track's state is captured exactly
++/// as saving it would (hosted plugin states included), written to a mixer-state file, and opened on the destination
++/// strip — or every selected track when the strip belongs to a multi-selection — through the same tested path as
++/// "Open mixer track state" ([`load_state`]), in one undo step. `None` when released off the mixer or on the source
++/// / master strip; otherwise the result message.
++pub fn drop_state(app: &mut App, from: u16) -> Option<String> {
 +    let (x, y) = app.mouse;
-+    let to = crate::mixer::strip_at(app, x, y)?;
-+    // Don't copy to the same track or to the master (index 0)
++    let to = slot_drag::strip_at(app, x, y)?;
++    // Dropped on the source strip or the master: nothing to copy.
 +    if to == from || to == 0 {
-+        return Some(format!("Can't copy mixer track state to the same track or master"));
++        return None;
 +    }
-+    let s = &mut app.state;
-+    let tracks: Vec<u16> = if crate::mixer::in_group(s, to) {
-+        // Multi-selection: copy to all selected tracks except the source
-+        let selected = crate::mixer::selected(s).into_iter().filter(|&t| t != from).collect();
-+        if selected.is_empty() {
-+            return Some("No other tracks selected".into());
-+        }
-+        selected.collect()
-+    } else {
-+        vec![to]
-+    };
-+    // Capture the TrackState from the source track
-+    let mut proj = s.session.project.clone();
-+    crate::project_plugins::store_hosted(&mut proj, &s.session.plugins);
-+    if let Some(m) = proj.mixer.iter().find(|m| m.index == from) {
-+        let st = crate::mixer_state::TrackState::of(m);
-+        // Apply to each destination track
-+        let mut cmds = Vec::new();
-+        for to_track in &tracks {
-+            if let Some(m2) = proj.mixer.iter().find(|m| m.index == *to_track) {
-+                // Clear existing slots 0-9
-+                for k in 0..10u8 {
-+                    if m2.slots[usize::from(k)].is_some() {
-+                        cmds.push(crate::Command::RemoveEffect { track: crate::mixer::id_of(&proj, *to_track)?, slot: k });
-+                    }
-+                }
-+                // Apply the state (name, color, volume, pan, etc.)
-+                st.apply(m2, false);
-+                // Add the plugins back with their states
-+                for (k, (p, on, mix, cpu)) in m.slots.iter().enumerate() {
-+                    if let Some(p) = p {
-+                        let index = proj.session.plugins.effect_index(&p.name).unwrap_or(0);
-+                        cmds.push(crate::Command::AddEffect { track: id_of(&proj, *to_track)?, slot: Some(k as u16), plugin: p.name.clone() });
-+                        // Store the plugin state
-+                        let fx_key = crate::plugins::fx_key(*to_track, k as u16);
-+                        // The state is already in the slot via TrackState::apply, but we need to ensure it's hosted
-+                    }
-+                }
-+            }
-+        }
-+        if let Err(e) = crate::control_ui::command(s, "Copy mixer track state", None, cmds) {
-+            return Some(e);
-+        }
-+        // Show message for first track
-+        let first = tracks.first().copied().unwrap_or(0);
-+        if let Some(m) = proj.mixer.iter().find(|m| m.index == first) {
-+            Some(format!("{} takes the mixer track state", crate::mixer::name(s, first)))
-+        } else {
-+            None
-+        }
-+    } else {
-+        None
-+    }
++    // Capture the source state exactly as "Save mixer track state" does.
++    let mut proj = app.state.session.project.clone();
++    crate::project_plugins::store_hosted(&mut proj, &app.state.session.plugins);
++    let st = crate::mixer_state::TrackState::of(proj.mixer.iter().find(|m| m.index == from)?);
++    let file_name = name(&app.state.session, from);
++    let path = crate::mixer_state::save(&st, &file_name).ok()?;
++    // The open path clears the destination slots, applies the state and records one undo step (and handles a group).
++    load_state(&mut app.state, to, &path)
 +}
 +
  /// Shift+wheel over track `n`'s strip: it becomes the only selected track and moves one place per notch, left for
  /// `notches` > 0, as Move left / right do. While the mouse stays still, more notches move the same track, which has left
  /// the cursor.
-@@ -1264,6 +1328,7 @@ fn track_items(s: &State, n: u16) -> Vec<PItem> {
+@@ -1264,6 +1286,7 @@ fn track_items(s: &State, n: u16) -> Vec<PItem> {
      let in_group = |it: PItem| if grouped { it } else { it.off() };
      vec![
          PItem::new("Rename, color and icon...", mx(MCmd::Rename(n))).key("F2"),
@@ -273161,32 +273207,41 @@ index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..464ea93299a66825c9b45bf88c31e21f
          PItem::new("Random color", mx(MCmd::RandomColor(n))),
          // Greyed with one track selected, as in the original's menu (§6.1); with several it is Lemon Studio's version of
 diff --git a/crates/os-app/src/mixer/slot_drag.rs b/crates/os-app/src/mixer/slot_drag.rs
-index 95bba2de3321c192fbb2abb87dfe1cb488067b8e..4cdaa1b13b6a04eed5b41c3afe88a0eef2b733a4 100644
+index 95bba2de3321c192fbb2abb87dfe1cb488067b8e..20da6c199da9315d5a2a63470ba5bffde5097c83 100644
 --- a/crates/os-app/src/mixer/slot_drag.rs
 +++ b/crates/os-app/src/mixer/slot_drag.rs
-@@ -30,7 +30,26 @@ fn slot_at(app: &App, x: f32, y: f32) -> Option<u8> {
+@@ -30,7 +30,35 @@ fn slot_at(app: &App, x: f32, y: f32) -> Option<u8> {
  
  /// While the slot menu's "Save preset as..." is pressed (`armed`), the mouse leaving its row starts the drag of slot
  /// `key`: the menu closes and the hint names the plugin (§2). True when it started (the press is then disarmed).
 +/// Also handles "Save mixer track state" from the track menu's File submenu (PlPopupSub).
  pub fn arm_move(app: &mut App, armed: Option<Action>) -> bool {
-+    // Handle "Save mixer track state" from track menu's File submenu
++    // Handle "Save mixer track state" from the track menu's File submenu. `i` indexes the open submenu's children,
++    // as `App::act(Action::PlPopupSub(i))` resolves them.
 +    if let Some(Action::PlPopupSub(i)) = armed {
-+        let Some(item) = app.state.playlist.popup.as_ref().and_then(|p| p.items.get(i)) else { return false };
-+        if let crate::mixer::MCmd::SaveState(n) = item.cmd {
-+            let (x, y) = app.mouse;
-+            // If the mouse is still over the same popup item, don't start the drag
-+            if app.hits.iter().any(|h| h.action == Action::PlPopupSub(i) && h.rect.contains(x, y)) {
-+                return false;
-+            }
-+            app.state.playlist.popup = None;
-+            app.drag = Some(Drag::StateCopy { track: n });
-+            app.hint = std::borrow::Cow::Owned(format!("Copying state from track {}", n));
-+            app.invalidate();
-+            return true;
++        // Resolve the open submenu's child `i` exactly as `App::act(PlPopupSub)` does, then clone its command.
++        let cmd = app
++            .state
++            .playlist
++            .popup
++            .as_ref()
++            .and_then(|p| p.sub.and_then(|s| p.items.get(s)))
++            .and_then(|parent| parent.children.get(i))
++            .map(|item| item.cmd.clone());
++        let n = match cmd {
++            Some(crate::playlist::Cmd::Mixer(crate::mixer::MCmd::SaveState(n))) => n,
++            _ => return false,
++        };
++        let (x, y) = app.mouse;
++        // Still over the same row: a normal click, not a drag.
++        if app.hits.iter().any(|h| h.action == Action::PlPopupSub(i) && h.rect.contains(x, y)) {
++            return false;
 +        }
-+        // Not the SaveState item, fall through to false
-+        return false;
++        app.state.playlist.popup = None;
++        app.drag = Some(Drag::StateCopy { track: n });
++        app.hint = std::borrow::Cow::Borrowed("Suelta sobre otro bus para copiar sus plugins");
++        app.invalidate();
++        return true;
 +    }
      let Some(Action::PlPopup(i)) = armed else { return false };
      let Some(item) = app.state.playlist.popup.as_ref().and_then(|p| p.items.get(i)) else { return false };
