@@ -459907,7 +459907,7 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..25a71e24f73b12bf52699554d203e1def71032c5 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..1a2561946e3a194d4a1808cc3e79449e7310e06a 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -460100,6 +460100,15 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..25a71e24f73b12bf52699554d203e1de
          if let Some(Drag::Pl(d)) = self.drag.clone() {
              self.drag = None;
              if let Some(g) = self.pl_grid {
+@@ -8185,6 +8305,8 @@ impl App {
+             Key::Named(NamedKey::Space) => self.act(if self.state.session.transport.playing() { Action::Stop } else { Action::Play }),
+             // L flips the PAT / SONG switch, as in FL (the typing keyboard, when on, takes L first).
+             Key::Character(c) if !ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("l") => self.act(Action::PatSong(!self.state.song_mode())),
++            // F1 opens the quick-shortcuts list (General ▸ Input ▸ Manage shortcuts).
++            Key::Named(NamedKey::F1) => self.open_shortcuts(),
+             // spec: ui/tempo-tapper.md §1
+             Key::Named(NamedKey::F5) if ctrl => self.act(Action::ToggleWin(Win::Tapper)),
+             Key::Named(NamedKey::F7) if alt && !ctrl => self.act(Action::ToggleWin(Win::Touch)),
 diff --git a/crates/os-app/src/centro.rgba b/crates/os-app/src/centro.rgba
 new file mode 100644
 index 0000000000000000000000000000000000000000..c0002696de1375980d184960ab735fb67fbb221f
