@@ -270538,7 +270538,7 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da377993c8 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..786f1ecf0836f936c51e42f81d0d3b5cf7adfe80 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -270559,10 +270559,31 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da
      Tempo { y0: f32, t0: f64, step: f64 },
      /// The song position slider's handle (`dx` = grab offset from its centre), or the button held on its track (the
      /// next step is due at `next`) (spec: ui/song-position-slider.md §3).
-@@ -4545,6 +4549,60 @@ impl App {
+@@ -4545,6 +4549,81 @@ impl App {
          }
      }
  
++    /// Green frame on the strip under the pointer while a mixer state is dragged, so the receiving bus is obvious
++    /// before release. The source strip and the master are not valid targets and get no frame.
++    fn paint_state_copy_target(&self, canvas: &mut Canvas) {
++        let (x, y) = self.mouse;
++        let Some(to) = crate::mixer::slot_drag::strip_at(self, x, y) else { return };
++        let source = matches!(self.drag, Some(Drag::StateCopy { track }) if track == to);
++        if to == 0 || source {
++            return;
++        }
++        let Some(r) = self.hits.iter().rev().find_map(|h| match h.action {
++            Action::Mix(crate::mixer::MHit::Strip(_)) if h.rect.contains(x, y) => Some(h.rect),
++            _ => None,
++        }) else {
++            return;
++        };
++        let r = Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0);
++        let green = os_ui::Color::rgb(0x9fe04a);
++        canvas.fill_rrect(r, 5.0, green.with_alpha(34));
++        canvas.stroke_rrect(r, 5.0, 2.5, green.with_alpha(235));
++    }
++
 +    /// Paints the raptor claw that replaces the pointer while a mixer track state is dragged
 +    /// ([`Drag::StateCopy`]); the main talon's tip sits at the pointer hotspot.
 +    fn paint_state_copy_claw(&self, canvas: &mut Canvas) {
@@ -270620,18 +270641,19 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da
      pub fn paint_region(&mut self, canvas: &mut Canvas, damage: Option<&[Rect]>) {
          self.state.note_closed_menus();
          let dragging = self.drag.is_some();
-@@ -4643,6 +4701,10 @@ impl App {
+@@ -4643,6 +4722,11 @@ impl App {
              let hover = crate::export_abort::button_rect(canvas.size()).contains(self.mouse.0, self.mouse.1);
              crate::export_abort::paint(canvas, &self.theme.colors, hover);
          }
-+        // The raptor claw is the pointer while a mixer track state is dragged to another bus.
++        // While a mixer track state is dragged to another bus: highlight the receiving strip, then the raptor claw.
 +        if matches!(self.drag, Some(Drag::StateCopy { .. })) {
++            self.paint_state_copy_target(canvas);
 +            self.paint_state_copy_claw(canvas);
 +        }
      }
  
      /// Repaint the piano roll body (note edits change the grid, overview and velocity panel).
-@@ -5567,6 +5629,10 @@ impl App {
+@@ -5567,6 +5651,10 @@ impl App {
              SAct::Button(views::settings::FIX_TEXT) => self.theme_fix_text(),
              // Theme ▸ Adjustments (spec: ui/theme-presets.md §C).
              SAct::ThemeKnob(i) => return self.theme_knob_press(usize::from(i)),
@@ -270642,7 +270664,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da
              SAct::Swatch(i, part) => {
                  let r = self.hits.iter().rev().find(|h| h.action == Action::Settings(SAct::Swatch(i, part))).map(|h| h.rect);
                  let (i, part) = (usize::from(i), usize::from(part));
-@@ -5823,6 +5889,7 @@ impl App {
+@@ -5823,6 +5911,7 @@ impl App {
              match d {
                  Drag::Browser { item, label, m0, started } => self.browser_drag_move(label, m0, started, item),
                  Drag::SlotCopy { .. } => self.invalidate(),
@@ -270650,7 +270672,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da
                  Drag::Pl(d) => {
                      if let Some(g) = self.pl_grid {
                          crate::playlist::drag_move(self, d, g);
-@@ -6432,6 +6499,7 @@ impl App {
+@@ -6432,6 +6521,7 @@ impl App {
                      | Action::PlPickTab(_)
                      | Action::PlPickAdd
                      | Action::PlPopup(_)
@@ -270658,7 +270680,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da
                      | Action::RackSpeaker
                      | Action::RackLoop
                      | Action::RackGraph
-@@ -6460,6 +6528,20 @@ impl App {
+@@ -6460,6 +6550,20 @@ impl App {
          self.pressed = action.clone();
          self.armed = None;
          self.armed_right = None;
@@ -270679,7 +270701,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da
          // A dialog takes every click (spec: ui/dialogs.md §3).
          if self.modal_open() {
              // The time signature dialog's value list (the app's popup) takes its own; a click anywhere else closes it.
-@@ -6622,6 +6704,9 @@ impl App {
+@@ -6622,6 +6726,9 @@ impl App {
          if matches!((&self.drag, &self.hover), (Some(Drag::BrowserSplit { .. }), _) | (None, Some(Action::BrowserSplitter))) {
              return Cursor::EwResize;
          }
@@ -270689,7 +270711,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..65ebe0d018fa5d9828cf299066c340da
          let edges = match (&self.drag, &self.hover) {
              (Some(Drag::RackResize { edges, .. }), _) => *edges,
              (None, Some(Action::RackResize(e))) => *e,
-@@ -7140,6 +7225,12 @@ impl App {
+@@ -7140,6 +7247,12 @@ impl App {
              self.state.message = crate::mixer::slot_drag::drop_slot(self, track, slot);
              return self.invalidate();
          }
@@ -273166,10 +273188,10 @@ index d12b72064cc3a2eae1411b62411b7a572b775677..197539490b72d851b5b5bba90cfc1021
  pub mod floating;
  pub mod filedlg;
 diff --git a/crates/os-app/src/mixer.rs b/crates/os-app/src/mixer.rs
-index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..d1fb0ae5e23a02a2c389d4122f501b1838f50ae8 100644
+index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..dfadaf556ef0a18b9a2d1ef06ad9d58cbaeb4792 100644
 --- a/crates/os-app/src/mixer.rs
 +++ b/crates/os-app/src/mixer.rs
-@@ -1192,6 +1192,28 @@ fn state_taken(s: &State, n: u16, path: &std::path::Path) -> String {
+@@ -1192,6 +1192,34 @@ fn state_taken(s: &State, n: u16, path: &std::path::Path) -> String {
      format!("{} takes the mixer track state \"{file}\"", name(&s.session, n))
  }
  
@@ -273192,13 +273214,19 @@ index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..d1fb0ae5e23a02a2c389d4122f501b18
 +    let file_name = name(&app.state.session, from);
 +    let path = crate::mixer_state::save(&st, &file_name).ok()?;
 +    // The open path clears the destination slots, applies the state and records one undo step (and handles a group).
-+    load_state(&mut app.state, to, &path)
++    let group = in_group(&app.state, to);
++    let msg = load_state(&mut app.state, to, &path);
++    // The receiving strip becomes the current selection (its green frame), as dropping a slot does; inside a group
++    // the multi-selection is kept and `to` is the current track.
++    select(&mut app.state, to, group);
++    app.invalidate();
++    msg
 +}
 +
  /// Shift+wheel over track `n`'s strip: it becomes the only selected track and moves one place per notch, left for
  /// `notches` > 0, as Move left / right do. While the mouse stays still, more notches move the same track, which has left
  /// the cursor.
-@@ -1264,6 +1286,7 @@ fn track_items(s: &State, n: u16) -> Vec<PItem> {
+@@ -1264,6 +1292,7 @@ fn track_items(s: &State, n: u16) -> Vec<PItem> {
      let in_group = |it: PItem| if grouped { it } else { it.off() };
      vec![
          PItem::new("Rename, color and icon...", mx(MCmd::Rename(n))).key("F2"),
