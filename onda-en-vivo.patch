@@ -465413,7 +465413,7 @@ index f686e135f498487ed2062eb84c89bb4e101f4773..0f56b787a083d4654802aa1e3cf4dadd
          }
          columns(ui, g, gr, &bands, bar);
 diff --git a/crates/os-app/src/views/playlist.rs b/crates/os-app/src/views/playlist.rs
-index 019a4337c336c89ae3c965333138531e73bfd8a3..ba025f551da2c0add07fd4b4ff400261255ff4d0 100644
+index 019a4337c336c89ae3c965333138531e73bfd8a3..199ad32790669ea7a5afcda335c6dd38a1e72f36 100644
 --- a/crates/os-app/src/views/playlist.rs
 +++ b/crates/os-app/src/views/playlist.rs
 @@ -72,13 +72,14 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
@@ -465489,12 +465489,12 @@ index 019a4337c336c89ae3c965333138531e73bfd8a3..ba025f551da2c0add07fd4b4ff400261
 +        ui.c.fill_rrect(tab, 4.0, fill);
 +        if active {
 +            // Estado "encendido": borde claro y barra inferior brillante para que la pestaña activa salte a la vista.
-+            ui.c.stroke_rrect(tab, 4.0, 1.4, Color::rgb(0xff, 0xff, 0xff).with_alpha(215));
++            ui.c.stroke_rrect(tab, 4.0, 1.4, Color::rgb(0xffffff).with_alpha(215));
 +            let bar = Rect::new(tab.x + 9.0, tab.bottom() - 3.0, tab.w - 18.0, 2.0);
-+            ui.c.fill_rrect(bar, 1.0, Color::rgb(0xff, 0xff, 0xff));
++            ui.c.fill_rrect(bar, 1.0, Color::rgb(0xffffff));
 +        }
 +        ui.c.push_clip(tab);
-+        let label_col = if active { Color::rgb(0xff, 0xff, 0xff) } else { ui.t.tx(0xf0f0f0) };
++        let label_col = if active { Color::rgb(0xffffff) } else { ui.t.tx(0xf0f0f0) };
 +        ui.c.text(font, x + 6.0, r.y + 4.0, label_col, &format!("Patrón {n}"));
 +        ui.c.pop_clip();
 +        x += W + 2.0;
