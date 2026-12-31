@@ -16,6 +16,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
+      - name: No cambiar los saltos de linea
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
         with:
           path: kit
