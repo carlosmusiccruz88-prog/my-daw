@@ -61,7 +61,8 @@ jobs:
           $args = @(
             "/DExePath=$(Join-Path $ws 'lemon\target\release\DragonStudio.exe')",
             "/DIconPath=$(Join-Path $ws 'lemon\crates\os-app\assets\lemonstudio.ico')",
-            "/DLicense=$bom",
+            "/DLicenseFile=$bom",
+            "/DGplLicense=$(Join-Path $ws 'lemon\LICENSE')",
             "/DThirdParty=$(Join-Path $ws 'lemon\THIRD-PARTY-NOTICES.txt')",
             "/DAviso=$aviso",
             "/DOutDir=$out",

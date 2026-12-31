@@ -1,13 +1,16 @@
 ; Raptor Studio - instalador de Windows (Inno Setup 6)
-; Los parametros de rutas los pasa GitHub Actions por linea de comandos (/D...).
+; Las rutas las pasa GitHub Actions por linea de comandos (/D...).
 #ifndef ExePath
   #define ExePath "DragonStudio.exe"
 #endif
 #ifndef IconPath
   #define IconPath "raptor.ico"
 #endif
-#ifndef License
-  #define License "Aviso-Raptor-Studio.txt"
+#ifndef LicenseFile
+  #define LicenseFile "Aviso-Raptor-Studio.txt"
+#endif
+#ifndef GplLicense
+  #define GplLicense "LICENSE"
 #endif
 #ifndef ThirdParty
   #define ThirdParty "THIRD-PARTY-NOTICES.txt"
@@ -31,7 +34,7 @@ AppUpdatesURL=https://github.com/carlosmusiccruz88-prog/my-daw
 DefaultDirName={autopf}\RaptorStudio
 DefaultGroupName=Raptor Studio
 DisableProgramGroupPage=yes
-LicenseFile="{#License}"
+LicenseFile="{#LicenseFile}"
 OutputDir="{#OutDir}"
 OutputBaseFilename=RaptorStudio-Instalador-v1.0
 SetupIconFile="{#IconPath}"
@@ -54,7 +57,7 @@ Name: "desktopicon"; Description: "Crear acceso directo en el Escritorio"; Group
 [Files]
 Source: "{#ExePath}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Aviso}"; DestDir: "{app}"; DestName: "Aviso-Raptor-Studio.txt"
-Source: "{#License}"; DestDir: "{app}"; DestName: "LICENSE.txt"
+Source: "{#GplLicense}"; DestDir: "{app}"; DestName: "LICENSE.txt"
 Source: "{#ThirdParty}"; DestDir: "{app}"; DestName: "THIRD-PARTY-NOTICES.txt"
 
 [Icons]
