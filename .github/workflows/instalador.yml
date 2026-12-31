@@ -1,0 +1,76 @@
+name: Instalador Raptor Studio
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'instalador/**'
+      - '.github/workflows/instalador.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  instalador:
+    name: Construir Setup.exe
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kit
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ItsAlphaNeon/Lemon-Studio
+          ref: 6fae274b5c2d4edf058bf7042fc51ef1ee426cd5
+          path: lemon
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Aplicar parche y compilar DragonStudio.exe
+        shell: bash
+        working-directory: lemon
+        run: |
+          set -euo pipefail
+          git apply --ignore-whitespace ../kit/onda-en-vivo.patch
+          cargo build --release --locked -p lemonstudio
+          cp target/release/lemonstudio.exe target/release/DragonStudio.exe
+
+      - name: Instalar Inno Setup 6
+        run: choco install innosetup --no-progress -y
+
+      - name: Preparar aviso (BOM UTF-8) y compilar el instalador
+        shell: pwsh
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          $aviso = Join-Path $ws 'kit\instalador\Aviso-Raptor-Studio.txt'
+          $bom   = Join-Path $ws 'kit\instalador\Aviso-BOM.txt'
+          $text = Get-Content -Raw -Encoding UTF8 $aviso
+          [System.IO.File]::WriteAllText($bom, $text, (New-Object System.Text.UTF8Encoding($true)))
+
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "No se encontro ISCC.exe en $iscc" }
+
+          $out = Join-Path $ws 'out'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          $args = @(
+            "/DExePath=$(Join-Path $ws 'lemon\target\release\DragonStudio.exe')",
+            "/DIconPath=$(Join-Path $ws 'lemon\crates\os-app\assets\lemonstudio.ico')",
+            "/DLicense=$bom",
+            "/DThirdParty=$(Join-Path $ws 'lemon\THIRD-PARTY-NOTICES.txt')",
+            "/DAviso=$aviso",
+            "/DOutDir=$out",
+            (Join-Path $ws 'kit\instalador\raptor.iss')
+          )
+          & $iscc @args
+          if ($LASTEXITCODE -ne 0) { throw "ISCC fallo con codigo $LASTEXITCODE" }
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Subir instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: RaptorStudio-Instalador
+          path: out/*.exe
+          if-no-files-found: error

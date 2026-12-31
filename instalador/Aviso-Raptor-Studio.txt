@@ -1,0 +1,65 @@
+RAPTOR STUDIO - AVISO Y LICENCIA
+================================
+
+Que es Raptor Studio
+--------------------
+Raptor Studio es una modificacion no oficial de Lemon Studio, creada por
+carlosmusiccruz88-prog y colaboradores, con ayuda de herramientas de
+inteligencia artificial para parte del codigo, las imagenes y el audio.
+
+Raptor Studio NO es el programa Lemon Studio oficial, ni esta afiliado a
+ItsAlphaNeon ni a los colaboradores originales.
+
+
+Licencia del codigo (GPL-3.0)
+-----------------------------
+El codigo de Lemon Studio y sus modificaciones se distribuye bajo la
+Licencia Publica General de GNU, version 3.0 o posterior
+(GPL-3.0-or-later).
+
+Usted puede usar, estudiar, compartir y modificar el programa, y puede
+distribuir copias, incluso con fines comerciales, siempre que:
+
+1. Mantenga los avisos de licencia y los creditos originales.
+2. Entregue o ponga a disposicion el codigo fuente correspondiente de
+   las modificaciones bajo la misma licencia GPL-3.0.
+3. No anada restricciones tecnicas o legales que impidan a otros ejercer
+   esos mismos derechos.
+
+El codigo fuente de esta version y las instrucciones de compilacion estan
+en el repositorio:
+https://github.com/carlosmusiccruz88-prog/my-daw
+(archivo "onda-en-vivo.patch" y flujo de GitHub Actions "Compilar Dragon Studio").
+
+El programa se entrega "TAL CUAL", SIN GARANTIA DE NINGUN TIPO. Vea el
+archivo LICENSE (texto completo de la GPL-3.0) y
+THIRD-PARTY-NOTICES.txt incluidos en esta carpeta.
+
+
+Arte, animacion y sonido generados con IA
+-----------------------------------------
+El raptor, la animacion de inicio y el sonido se generaron con inteligencia
+artificial mediante un prompt de texto en Google Vids ("un raptor mordiendo
+un microfono"). Parte del codigo se ayudo con asistentes de IA (OpenCode /
+Crux Alpha y Claude).
+
+Estos recursos artisticos se proporcionan para usar con el programa segun
+los terminos del servicio que los genero. Antes de usar el arte o el sonido
+en una venta o marca comercial, revise los terminos vigentes de esas
+herramientas y evite que el resultado se parezca a personajes, disenos o
+sonidos protegidos de terceros (por ejemplo, los de peliculas). Para una
+distribucion comercial mas segura, use arte y audio originales o con una
+licencia comercial expresa, y guarde los comprobantes y prompts.
+
+
+Instalacion y desinstalacion
+----------------------------
+Este instalador coloca DragonStudio.exe en la carpeta de programas y crea
+accesos directos en el Menu Inicio y en el Escritorio. Para desinstalar, use
+"Agregar o quitar programas" de Windows o el acceso "Desinstalar Raptor
+Studio" del Menu Inicio. Sus proyectos, ajustes y estados de mezclador
+guardados en sus carpetas de usuario no se borran al desinstalar.
+
+
+(c) 2026 Raptor Studio.
+Basado en Lemon Studio, (c) ItsAlphaNeon y colaboradores.
