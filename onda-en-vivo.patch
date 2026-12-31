@@ -270538,7 +270538,7 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..786f1ecf0836f936c51e42f81d0d3b5cf7adfe80 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..25a71e24f73b12bf52699554d203e1def71032c5 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -270559,17 +270559,23 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..786f1ecf0836f936c51e42f81d0d3b5c
      Tempo { y0: f32, t0: f64, step: f64 },
      /// The song position slider's handle (`dx` = grab offset from its centre), or the button held on its track (the
      /// next step is due at `next`) (spec: ui/song-position-slider.md §3).
-@@ -4545,6 +4549,81 @@ impl App {
+@@ -4545,6 +4549,87 @@ impl App {
          }
      }
  
-+    /// Green frame on the strip under the pointer while a mixer state is dragged, so the receiving bus is obvious
-+    /// before release. The source strip and the master are not valid targets and get no frame.
++    /// Green frame on the strip under the pointer while a mixer state or a single plugin preset is dragged, so the
++    /// receiving bus is obvious before release. For a full-state copy the source strip and the master are not valid.
 +    fn paint_state_copy_target(&self, canvas: &mut Canvas) {
 +        let (x, y) = self.mouse;
 +        let Some(to) = crate::mixer::slot_drag::strip_at(self, x, y) else { return };
-+        let source = matches!(self.drag, Some(Drag::StateCopy { track }) if track == to);
-+        if to == 0 || source {
++        // A full-state copy cannot target the master or its own strip; a single-plugin (slot) copy accepts any strip
++        // with a free slot, master included (as `drop_slot` does).
++        let valid = match &self.drag {
++            Some(Drag::StateCopy { track }) => to != 0 && *track != to,
++            Some(Drag::SlotCopy { .. }) => true,
++            _ => false,
++        };
++        if !valid {
 +            return;
 +        }
 +        let Some(r) = self.hits.iter().rev().find_map(|h| match h.action {
@@ -270641,19 +270647,20 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..786f1ecf0836f936c51e42f81d0d3b5c
      pub fn paint_region(&mut self, canvas: &mut Canvas, damage: Option<&[Rect]>) {
          self.state.note_closed_menus();
          let dragging = self.drag.is_some();
-@@ -4643,6 +4722,11 @@ impl App {
+@@ -4643,6 +4728,12 @@ impl App {
              let hover = crate::export_abort::button_rect(canvas.size()).contains(self.mouse.0, self.mouse.1);
              crate::export_abort::paint(canvas, &self.theme.colors, hover);
          }
-+        // While a mixer track state is dragged to another bus: highlight the receiving strip, then the raptor claw.
-+        if matches!(self.drag, Some(Drag::StateCopy { .. })) {
++        // While a mixer state or a single plugin preset is dragged onto a bus: highlight the receiving strip, then
++        // draw the raptor claw as the pointer for both copy drags.
++        if matches!(self.drag, Some(Drag::StateCopy { .. } | Drag::SlotCopy { .. })) {
 +            self.paint_state_copy_target(canvas);
 +            self.paint_state_copy_claw(canvas);
 +        }
      }
  
      /// Repaint the piano roll body (note edits change the grid, overview and velocity panel).
-@@ -5567,6 +5651,10 @@ impl App {
+@@ -5567,6 +5658,10 @@ impl App {
              SAct::Button(views::settings::FIX_TEXT) => self.theme_fix_text(),
              // Theme ▸ Adjustments (spec: ui/theme-presets.md §C).
              SAct::ThemeKnob(i) => return self.theme_knob_press(usize::from(i)),
@@ -270664,7 +270671,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..786f1ecf0836f936c51e42f81d0d3b5c
              SAct::Swatch(i, part) => {
                  let r = self.hits.iter().rev().find(|h| h.action == Action::Settings(SAct::Swatch(i, part))).map(|h| h.rect);
                  let (i, part) = (usize::from(i), usize::from(part));
-@@ -5823,6 +5911,7 @@ impl App {
+@@ -5823,6 +5918,7 @@ impl App {
              match d {
                  Drag::Browser { item, label, m0, started } => self.browser_drag_move(label, m0, started, item),
                  Drag::SlotCopy { .. } => self.invalidate(),
@@ -270672,7 +270679,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..786f1ecf0836f936c51e42f81d0d3b5c
                  Drag::Pl(d) => {
                      if let Some(g) = self.pl_grid {
                          crate::playlist::drag_move(self, d, g);
-@@ -6432,6 +6521,7 @@ impl App {
+@@ -6432,6 +6528,7 @@ impl App {
                      | Action::PlPickTab(_)
                      | Action::PlPickAdd
                      | Action::PlPopup(_)
@@ -270680,7 +270687,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..786f1ecf0836f936c51e42f81d0d3b5c
                      | Action::RackSpeaker
                      | Action::RackLoop
                      | Action::RackGraph
-@@ -6460,6 +6550,20 @@ impl App {
+@@ -6460,6 +6557,20 @@ impl App {
          self.pressed = action.clone();
          self.armed = None;
          self.armed_right = None;
@@ -270701,17 +270708,17 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..786f1ecf0836f936c51e42f81d0d3b5c
          // A dialog takes every click (spec: ui/dialogs.md §3).
          if self.modal_open() {
              // The time signature dialog's value list (the app's popup) takes its own; a click anywhere else closes it.
-@@ -6622,6 +6726,9 @@ impl App {
+@@ -6622,6 +6733,9 @@ impl App {
          if matches!((&self.drag, &self.hover), (Some(Drag::BrowserSplit { .. }), _) | (None, Some(Action::BrowserSplitter))) {
              return Cursor::EwResize;
          }
-+        if matches!(self.drag, Some(Drag::StateCopy { .. })) {
++        if matches!(self.drag, Some(Drag::StateCopy { .. } | Drag::SlotCopy { .. })) {
 +            return Cursor::Hidden;
 +        }
          let edges = match (&self.drag, &self.hover) {
              (Some(Drag::RackResize { edges, .. }), _) => *edges,
              (None, Some(Action::RackResize(e))) => *e,
-@@ -7140,6 +7247,12 @@ impl App {
+@@ -7140,6 +7254,12 @@ impl App {
              self.state.message = crate::mixer::slot_drag::drop_slot(self, track, slot);
              return self.invalidate();
          }
