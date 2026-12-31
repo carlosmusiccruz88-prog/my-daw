@@ -459907,7 +459907,7 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..1a2561946e3a194d4a1808cc3e79449e7310e06a 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..ed41716c73ff7ad7f9077e85d766b8887b6919f0 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -460109,6 +460109,24 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..1a2561946e3a194d4a1808cc3e79449e
              // spec: ui/tempo-tapper.md §1
              Key::Named(NamedKey::F5) if ctrl => self.act(Action::ToggleWin(Win::Tapper)),
              Key::Named(NamedKey::F7) if alt && !ctrl => self.act(Action::ToggleWin(Win::Touch)),
+@@ -8284,6 +8406,17 @@ impl App {
+             Key::Character(c) if ctrl && !self.shift && !alt && c.eq_ignore_ascii_case("h") => self.stop_sound(),
+             Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT)),
+             Key::Character(c) if ctrl && self.shift && !alt && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT_MP3)),
++            // Recortar el silencio del inicio y del final de los clips de audio seleccionados (Arranger).
++            Key::Character(c) if ctrl && self.shift && !alt && c.eq_ignore_ascii_case("t") => {
++                let sel = self.state.playlist.sel.clone();
++                let n = crate::clip_chop::trim_silence(&mut self.state, &sel);
++                self.state.message = Some(if n > 0 {
++                    format!("Silencio recortado en {n} clip(s)")
++                } else {
++                    "Selecciona un clip de audio con audio para recortar su silencio".to_string()
++                });
++                self.invalidate();
++            }
+             Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("n") => self.act(Action::MenuItem(0, views::menus::FILE_SAVE_VERSION)),
+             // TOOLS > Browser find... (spec: ui/browser-commands.md §3).
+             Key::Character(c) if ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("f") => self.browser_jump(crate::browser::Jump::Find),
 diff --git a/crates/os-app/src/centro.rgba b/crates/os-app/src/centro.rgba
 new file mode 100644
 index 0000000000000000000000000000000000000000..c0002696de1375980d184960ab735fb67fbb221f
@@ -462440,6 +462458,92 @@ e$6oj9u|seCf3w9fV8;ME2G}vcj)6DYG4Ma48rTv5
 literal 0
 HcmV?d00001
 
+diff --git a/crates/os-app/src/clip_chop.rs b/crates/os-app/src/clip_chop.rs
+index d9540c2632f1dc14cfa726cddd3d193c44a632d6..5895f0b284e539336db4bd834d411085a19fa31b 100644
+--- a/crates/os-app/src/clip_chop.rs
++++ b/crates/os-app/src/clip_chop.rs
+@@ -127,6 +127,81 @@ pub fn chop(s: &mut State, idx: &[usize], unit: Unit, seed: u64) -> usize {
+     })
+ }
+ 
++/// Recorta el silencio del principio y del final de los clips de audio seleccionados (un solo paso de deshacer).
++/// Solo clips de audio normales (no invertidos). Devuelve cuantos clips se recortaron.
++pub fn trim_silence(s: &mut State, idx: &[usize]) -> usize {
++    let plans: Vec<TrimPlan> = idx.iter().filter_map(|&i| plan_trim(s, i)).collect();
++    if plans.is_empty() {
++        return 0;
++    }
++    arr_edit(s, ARRANGER_EDIT, |st| {
++        let arr = crate::playlist::arr_mut(&mut st.session);
++        for p in &plans {
++            if let Some(c) = arr.clips.get_mut(p.index) {
++                c.position = p.position;
++                c.length = p.length;
++                c.window = Some((p.w0, p.w1));
++            }
++        }
++    });
++    plans.len()
++}
++
++struct TrimPlan {
++    index: usize,
++    position: u32,
++    length: u32,
++    w0: f64,
++    w1: f64,
++}
++
++/// Calcula el recorte de un clip: primer y ultimo sample que superan un umbral de silencio, con un pequeno colchon.
++fn plan_trim(s: &State, i: usize) -> Option<TrimPlan> {
++    let c = clips(&s.session).get(i).copied()?;
++    let os_model::ClipSource::Channel(ch) = c.source else { return None };
++    let (w0, w1) = crate::playlist::play_window(&s.session, &c);
++    let (rate, rev) = crate::playlist::clip_rate(&s.session, &c);
++    // Los clips invertidos usan la ventana al reves; se omiten en esta version.
++    if rev || rate <= 0.0 {
++        return None;
++    }
++    let path = crate::playlist::channel_of(&s.session, ch)
++        .and_then(|x| x.sample_path.as_deref())
++        .filter(|p| !p.is_empty())?;
++    let file = os_session::plugins::resolve_sample(&s.session.settings, path);
++    let sample = os_engine::sample::load(std::path::Path::new(&file)).ok()?;
++    let n = sample.left.len().min(sample.right.len());
++    if n == 0 || sample.rate == 0 {
++        return None;
++    }
++    // Rango del archivo cubierto por la ventana actual del clip (en milisegundos de la fuente).
++    let f0 = ((w0 / 1000.0) * f64::from(sample.rate)).round() as usize;
++    let f1 = ((w1 / 1000.0) * f64::from(sample.rate)).round() as usize;
++    let f0 = f0.min(n);
++    let f1 = f1.min(n).max(f0);
++    // ~ -40 dBFS: por debajo se considera silencio.
++    const THR: f32 = 0.01;
++    let loud = |k: usize| sample.left[k].abs().max(sample.right[k].abs()) > THR;
++    let first = (f0..f1).find(|&k| loud(k))?;
++    let last = (f0..f1).rev().find(|&k| loud(k))?;
++    let to_ms = |k: usize| k as f64 * 1000.0 / f64::from(sample.rate);
++    // Colchon de 50 ms para no cortar el ataque o la respiracion.
++    let pad = 50.0_f64;
++    let a = (to_ms(first) - pad).max(w0);
++    let b = (to_ms(last) + pad).min(w1);
++    let left_t = ((a - w0) / rate).round().max(0.0) as u32;
++    let right_t = ((w1 - b) / rate).round().max(0.0) as u32;
++    if left_t + right_t >= c.length {
++        return None;
++    }
++    let length = c.length - left_t - right_t;
++    let position = c.position + left_t;
++    // Ventana cuantizada a la cuadricula de ticks, igual que al arrastrar un borde.
++    let nw0 = w0 + f64::from(left_t) * rate;
++    let nw1 = w1 - f64::from(right_t) * rate;
++    Some(TrimPlan { index: i, position, length, w0: nw0, w1: nw1 })
++}
++
+ /// Beat Random's reorder: the content (windows) of the beat-long pieces among `pieces` change places at random; a
+ /// shorter piece at either end keeps its own.
+ fn shuffle(s: &mut State, pieces: &[usize], beat: u32, seed: &mut u64) {
 diff --git a/crates/os-app/src/cons_dlg.rs b/crates/os-app/src/cons_dlg.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..4a22ff0937d63c95a1c896cd97edcf37d2cb834b
