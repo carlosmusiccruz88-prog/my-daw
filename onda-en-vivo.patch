@@ -465258,7 +465258,7 @@ index d529b643fc0d0c050eeee0490e5cbb24cad11d34..76989a5fbb58320944c14f865fa0c2b5
                  }
              }
 diff --git a/crates/os-app/src/views/mixer.rs b/crates/os-app/src/views/mixer.rs
-index c658f97b29110d6cfac6ae5917ad75abcba50074..e69d03ea59fee70f653abd8734e418530bb1ae7d 100644
+index c658f97b29110d6cfac6ae5917ad75abcba50074..9c55fa6bd1b8752a1b9a240977453464eff0f6a8 100644
 --- a/crates/os-app/src/views/mixer.rs
 +++ b/crates/os-app/src/views/mixer.rs
 @@ -565,7 +565,7 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
@@ -465289,7 +465289,17 @@ index c658f97b29110d6cfac6ae5917ad75abcba50074..e69d03ea59fee70f653abd8734e41853
          if selected && lemon {
              lk::lit_in(ui.c, ui.t, Rect::new(hr.x + 3.0, hr.y + 2.0, hr.w - 6.0, hr.h - 4.0), lk::r_btn(t), false);
          } else if selected {
-@@ -614,8 +617,10 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
+@@ -606,6 +609,9 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
+             lk::ink_on_lit(ui.t)
+         } else if selected {
+             ui.t.tx(0x9aa1a5)
++        } else if also {
++            // Bus seleccionado dentro de un grupo (Ctrl/Shift): numero blanco para que el grupo se note.
++            ui.t.tx(0xffffff)
+         } else {
+             let lit = ui.hover_fade(crate::motion::key(("strip", n)), hov, number, crate::motion::SLOT_HOVER);
+             ui.t.s(0x6d7275).mix(ui.t.tx(0x9aa1a5), lit)
+@@ -614,8 +620,10 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
      }
  
      // Dark head panel (name, LED, pan) with a rounded bottom.
@@ -465302,7 +465312,7 @@ index c658f97b29110d6cfac6ae5917ad75abcba50074..e69d03ea59fee70f653abd8734e41853
  
      // Meter slot with its tick marks; the selected strip gets a green frame. An "alt" layout shortens it by the
      // name's row under it.
-@@ -660,7 +665,7 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
+@@ -660,7 +668,7 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
          .and_then(|m| m.color)
          .map(super::rgb)
          .map_or(if selected { ui.t.tx(0xaab2b7) } else if also { ui.t.tx(0xe4e8ea) } else { ui.t.s(0x7f868a) }, |c| {
@@ -465311,6 +465321,23 @@ index c658f97b29110d6cfac6ae5917ad75abcba50074..e69d03ea59fee70f653abd8734e41853
          });
      // Change icon... (Lemon Studio's design): the icon at the bottom of the name's column, the name above it.
      let icon = crate::playlist::window_icon(&s.session.project, crate::playlist::TRACK_ICON_KEY + usize::from(n));
+@@ -814,6 +822,16 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
+             ui.c.fill_polygon(&[(kx - 3.5, ay - 9.0), (kx, ay - 12.5), (kx + 3.5, ay - 9.0)], ui.t.h(0xf09a28));
+         }
+     }
++
++    // Seleccion multiple visible: un anillo de color recorre el bus. El actual va mas fuerte y los demas
++    // seleccionados con Ctrl/Shift llevan un anillo algo mas suave y un bano sutil para leer el grupo de un vistazo.
++    if selected || also {
++        let top = ly.y(HEAD_Y0) + 1.0;
++        let ring = Rect::new(left + 1.5, top, w - 3.0, bottom - top - 2.0);
++        let (wash, line, width) = if selected { (30u8, 235u8, 2.2f32) } else { (22u8, 210u8, 2.0f32) };
++        ui.c.fill_rrect(ring, 5.0, t.accent.with_alpha(wash));
++        ui.c.stroke_rrect(ring, 5.0, width, t.accent.with_alpha(line));
++    }
+ }
+ 
+ /// The current track's green ⬇ (centred on `ay`): where its cables leave.
 diff --git a/crates/os-app/src/views/mod.rs b/crates/os-app/src/views/mod.rs
 index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..de971b1d5f8d1fb43ffbf71d38624877e933b74e 100644
 --- a/crates/os-app/src/views/mod.rs
@@ -465386,7 +465413,7 @@ index f686e135f498487ed2062eb84c89bb4e101f4773..0f56b787a083d4654802aa1e3cf4dadd
          }
          columns(ui, g, gr, &bands, bar);
 diff --git a/crates/os-app/src/views/playlist.rs b/crates/os-app/src/views/playlist.rs
-index 019a4337c336c89ae3c965333138531e73bfd8a3..cedf634e08d8af9e0af011c43c1f180354c34c2b 100644
+index 019a4337c336c89ae3c965333138531e73bfd8a3..ba025f551da2c0add07fd4b4ff400261255ff4d0 100644
 --- a/crates/os-app/src/views/playlist.rs
 +++ b/crates/os-app/src/views/playlist.rs
 @@ -72,13 +72,14 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
@@ -465427,7 +465454,7 @@ index 019a4337c336c89ae3c965333138531e73bfd8a3..cedf634e08d8af9e0af011c43c1f1803
      }
      ui.c.pop_clip();
  
-@@ -311,7 +314,90 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
+@@ -311,7 +314,98 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
      resize_zones(ui, s, Win::Playlist, outer);
  }
  
@@ -465457,10 +465484,18 @@ index 019a4337c336c89ae3c965333138531e73bfd8a3..cedf634e08d8af9e0af011c43c1f1803
 +        let tab = Rect::new(x, r.y + 2.0, W, 19.0);
 +        let src = os_model::ClipSource::Pattern(n);
 +        let hover = ui.hit(tab, Action::PlPick(src), "Patrón: clic para elegirlo, clic derecho para su menú");
-+        let fill = if hover { ui.t.tx(0x5c6771) } else if n == now { ui.t.tx(0x4a5a50) } else { ui.t.tx(0x394047) };
++        let active = n == now;
++        let fill = if active { ui.t.accent } else if hover { ui.t.tx(0x5c6771) } else { ui.t.tx(0x394047) };
 +        ui.c.fill_rrect(tab, 4.0, fill);
++        if active {
++            // Estado "encendido": borde claro y barra inferior brillante para que la pestaña activa salte a la vista.
++            ui.c.stroke_rrect(tab, 4.0, 1.4, Color::rgb(0xff, 0xff, 0xff).with_alpha(215));
++            let bar = Rect::new(tab.x + 9.0, tab.bottom() - 3.0, tab.w - 18.0, 2.0);
++            ui.c.fill_rrect(bar, 1.0, Color::rgb(0xff, 0xff, 0xff));
++        }
 +        ui.c.push_clip(tab);
-+        ui.c.text(font, x + 6.0, r.y + 4.0, ui.t.tx(0xf0f0f0), &format!("Patrón {n}"));
++        let label_col = if active { Color::rgb(0xff, 0xff, 0xff) } else { ui.t.tx(0xf0f0f0) };
++        ui.c.text(font, x + 6.0, r.y + 4.0, label_col, &format!("Patrón {n}"));
 +        ui.c.pop_clip();
 +        x += W + 2.0;
 +    }
@@ -465519,7 +465554,7 @@ index 019a4337c336c89ae3c965333138531e73bfd8a3..cedf634e08d8af9e0af011c43c1f1803
  pub fn overview_rect(s: &State, grid: Rect) -> Rect {
      let lane_y = grid.y - if pl::markers(&s.session).is_empty() { 0.0 } else { MARKER_H };
      Rect::new(grid.x, lane_y - 41.0, grid.w, bar_sizes().0)
-@@ -819,8 +905,9 @@ fn grid_lines(ui: &mut Ui, s: &State, g: &PGeom, bars: &pl::Bars, sb: i32) {
+@@ -819,8 +913,9 @@ fn grid_lines(ui: &mut Ui, s: &State, g: &PGeom, bars: &pl::Bars, sb: i32) {
          bar_step *= 2;
      }
      // Lines at the theme's line strength (spec: ui/flstheme.md §3, PLGridContrast).
@@ -465531,7 +465566,7 @@ index 019a4337c336c89ae3c965333138531e73bfd8a3..cedf634e08d8af9e0af011c43c1f1803
      let unit_t = pl::grid_ticks(g.ppq, bar_w);
      let unit = unit_t as f32 * g.ppt;
      let ref_t = g.ppq * 4;
-@@ -1525,6 +1612,12 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
+@@ -1525,6 +1620,12 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
      let (top, bottom) = if super::lemon(ui) { (base, base) } else { (base.shade(0.035), base.shade(-0.03)) };
      let k = if super::lemon(ui) { lk::r_btn(t) + 1.0 } else { RADIUS }.min(bh / 2.0);
      ui.c.fill_rect_gradient(hr, top, bottom, k);
@@ -465544,7 +465579,7 @@ index 019a4337c336c89ae3c965333138531e73bfd8a3..cedf634e08d8af9e0af011c43c1f1803
      // Square the corners that continue into the rows above / below.
      if member {
          ui.c.fill_rect(Rect::new(hr.x, hr.y, hr.w, k), top);
-@@ -1549,7 +1642,7 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
+@@ -1549,7 +1650,7 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
          os_model::TrackLink::INSTRUMENT => Some(("I", "Instrument track: linked to a channel (Track mode in the menu)")),
          _ => None,
      };
