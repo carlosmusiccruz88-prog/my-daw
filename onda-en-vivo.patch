@@ -462611,7 +462611,7 @@ index 4269376d0fbcc51db98d00932f83e9c4ac7f03d7..dfadaf556ef0a18b9a2d1ef06ad9d58c
          PItem::new("Random color", mx(MCmd::RandomColor(n))),
          // Greyed with one track selected, as in the original's menu (§6.1); with several it is Lemon Studio's version of
 diff --git a/crates/os-app/src/mixer/slot_drag.rs b/crates/os-app/src/mixer/slot_drag.rs
-index 95bba2de3321c192fbb2abb87dfe1cb488067b8e..20da6c199da9315d5a2a63470ba5bffde5097c83 100644
+index 95bba2de3321c192fbb2abb87dfe1cb488067b8e..175501f94e1404f7d981f723d7acd6d7a7010b58 100644
 --- a/crates/os-app/src/mixer/slot_drag.rs
 +++ b/crates/os-app/src/mixer/slot_drag.rs
 @@ -30,7 +30,35 @@ fn slot_at(app: &App, x: f32, y: f32) -> Option<u8> {
@@ -462650,6 +462650,42 @@ index 95bba2de3321c192fbb2abb87dfe1cb488067b8e..20da6c199da9315d5a2a63470ba5bffd
      let Some(Action::PlPopup(i)) = armed else { return false };
      let Some(item) = app.state.playlist.popup.as_ref().and_then(|p| p.items.get(i)) else { return false };
      let crate::playlist::Cmd::Preset(crate::presets::PCmd::SaveAs(key)) = item.cmd else { return false };
+@@ -39,19 +67,31 @@ pub fn arm_move(app: &mut App, armed: Option<Action>) -> bool {
+     if app.hits.iter().any(|h| h.action == Action::PlPopup(i) && h.rect.contains(x, y)) {
+         return false;
+     }
+-    let Some(p) = track(&app.state.session, t).and_then(|m| m.slots.get(usize::from(k))?.clone()) else { return false };
++    // The slot's plugin name only labels the drag: right after a mixer-state restore the slot can be mid
++    // re-host, so a missing slot here must not swallow the whole gesture (the drop reports if it cannot copy).
++    let label = track(&app.state.session, t)
++        .and_then(|m| m.slots.get(usize::from(k)))
++        .and_then(|s| s.as_ref())
++        .map(|p| p.name.clone())
++        .unwrap_or_else(|| "plugin".to_string());
+     app.state.playlist.popup = None;
+     app.drag = Some(Drag::SlotCopy { track: t, slot: k });
+-    app.hint = std::borrow::Cow::Owned(format!("Dragging {}.fst", p.name));
++    app.hint = std::borrow::Cow::Owned(format!("Dragging {label}.fst"));
+     app.invalidate();
+     true
+ }
+ 
+ /// The plugin list index and the state of slot `k` of track `t`: what a copy is made from.
+ fn source(s: &State, t: u16, k: u8) -> Option<(usize, Vec<u8>)> {
++    let key = crate::plugins::fx_key(t, k);
+     let p = track(&s.session, t)?.slots.get(usize::from(k))?.clone()?;
+-    let index = s.session.plugins.effect_index(&p.name)?;
+-    let state = s.session.plugins.state(crate::plugins::fx_key(t, k)).unwrap_or(p.state);
++    let plugins = &s.session.plugins;
++    // After a mixer-state restore the stored slot name can differ from the effects database name; the live
++    // hosted descriptor carries the canonical plugin name, so try it before giving up on the copy.
++    let index = plugins
++        .effect_index(&p.name)
++        .or_else(|| plugins.descriptor(key).map(|d| d.name).and_then(|n| plugins.effect_index(&n)))?;
++    let state = plugins.state(key).unwrap_or(p.state);
+     Some((index, state))
+ }
+ 
 diff --git a/crates/os-app/src/palette_dlg.rs b/crates/os-app/src/palette_dlg.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..e762131b8632b0f2d0872ad19b94b011502f41b4
