@@ -468547,7 +468547,7 @@ index ea55a6bcb28a88bf163ea6564da50a255cd612bd..3144fc1532c269c9e912c64285b93c69
                  pat_mut(&mut s.session, n).name = name;
              }
 diff --git a/crates/os-app/src/playlist.rs b/crates/os-app/src/playlist.rs
-index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2924171f0 100644
+index be4e52ef26ca3d9334472b60e61f99cf889f4306..3a2021455a1289a072b8829793282ea755de168f 100644
 --- a/crates/os-app/src/playlist.rs
 +++ b/crates/os-app/src/playlist.rs
 @@ -458,10 +458,16 @@ pub enum Cmd {
@@ -468627,7 +468627,31 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
      Popup { x, y, items, sub: None, scroll: [0; 2] }
  }
  
-@@ -4146,6 +4163,17 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
+@@ -2751,10 +2768,22 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
+                     // The clips sharing its source flash (spec: ui/animations.md §4.7).
+                     s.motion.get_mut().flash(source_key(c.source));
+                     if let Some(row) = audio {
+-                        if opens == Some(Some(crate::shortcuts::ClipOpen::Channel)) {
++                        // Lemon/Raptor no trae una ventana separada de "Propiedades del clip":
++                        // el editor del audio es la ventana de su canal (Lemon Sampler), con la
++                        // onda y los controles. Por eso el doble clic abre esa ventana tanto si
++                        // el ajuste del doble clic dice Canal como Propiedades (como en FL Studio).
++                        // Si la accion esta deshabilitada, `opens` es None y el bloque exterior no entra.
++                        if matches!(
++                            opens,
++                            Some(Some(
++                                crate::shortcuts::ClipOpen::Channel
++                                    | crate::shortcuts::ClipOpen::Properties
++                            ))
++                        ) {
+                             s.rack.select_only(row);
+                             s.session.pending_open = Some(row);
+                             app.focus_channel(row);
++                            app.open_channel_window(row);
+                         }
+                     } else if let Some(row) = auto {
+                         // Not a hosted plugin: its window is the channel window, opened now.
+@@ -4146,6 +4175,17 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
              app.invalidate();
              return None;
          }
@@ -468645,7 +468669,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
          Cmd::Consolidate => {
              let m = consolidate(app);
              app.invalidate();
-@@ -4281,7 +4309,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
+@@ -4281,7 +4321,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
              Some(format!("Snap: {}", s.playlist.snap.label()))
          }
          Cmd::DeleteSpace => (!arr_edit(s, ARRANGER_EDIT, delete_space)).then(|| "Delete space: make a time selection first (right-drag the ruler)".into()),
@@ -468654,7 +468678,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
          Cmd::StretchMode => {
              s.playlist.stretch = !s.playlist.stretch;
              Some(if s.playlist.stretch { "Stretch mode on: resizing an audio clip stretches it".into() } else { "Stretch mode off".into() })
-@@ -4485,6 +4513,10 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
+@@ -4485,6 +4525,10 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
              crate::clip_chop::chop(s, &idx, unit, seed);
              None
          }
@@ -468665,7 +468689,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
  
          Cmd::MergeClips(everywhere) => crate::playlist_merge::merge_selected(s, everywhere),
          Cmd::MergeTrack(t) => crate::playlist_merge::merge_track(s, t),
-@@ -4870,7 +4902,7 @@ pub fn quantize_starts(s: &mut State) -> String {
+@@ -4870,7 +4914,7 @@ pub fn quantize_starts(s: &mut State) -> String {
  pub enum Render {
      /// Consolidate: the clips `used` (arranger indices) over `a..b` render to `file` (claimed empty beforehand,
      /// `claim_consolidated`); they are muted and a clip of it goes on `track` at `a`.
@@ -468674,7 +468698,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
      /// Export all playlist tracks (and FILE ▸ Export all playlist track groups, `crate::group_export`): `todo` files
      /// are still to render, one at a time, from `audible` clips, into `dir`.
      Tracks { todo: Vec<Part>, audible: Vec<Clip>, dir: PathBuf, written: usize },
-@@ -4972,6 +5004,50 @@ fn next_track(app: &mut App) -> String {
+@@ -4972,6 +5016,50 @@ fn next_track(app: &mut App) -> String {
  /// and effects; the source clips are muted and the new clip goes on the first free track. The render runs as an
  /// export; `App::playlist_render_done` places the clip.
  pub fn consolidate(app: &mut App) -> String {
@@ -468725,7 +468749,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
      if app.state.session.export.is_some() {
          return "Consolidate: another render is running".into();
      }
-@@ -5024,9 +5100,10 @@ pub fn consolidate(app: &mut App) -> String {
+@@ -5024,9 +5112,10 @@ pub fn consolidate(app: &mut App) -> String {
          Err(e) => return format!("Consolidate: {e}"),
      };
      let stem = file.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -468738,7 +468762,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
      app.start_export_of(job, p, true);
      "Consolidating...".into()
  }
-@@ -5048,7 +5125,7 @@ fn claim_consolidated(dir: &Path) -> std::io::Result<PathBuf> {
+@@ -5048,7 +5137,7 @@ fn claim_consolidated(dir: &Path) -> std::io::Result<PathBuf> {
  }
  
  /// Places a finished Consolidate's file: the source clips muted and a clip of the render on `track`, one undo step.
@@ -468747,7 +468771,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
      let path = file.to_string_lossy().into_owned();
      if s.session.samples.wave(&s.session.settings, &path).is_none() {
          return format!("Consolidate: could not read back {}", file.display());
-@@ -5076,7 +5153,8 @@ fn consolidate_place(s: &mut State, a: u32, b: u32, used: &[usize], track: u16,
+@@ -5076,7 +5165,8 @@ fn consolidate_place(s: &mut State, a: u32, b: u32, used: &[usize], track: u16,
              .iter()
              .map(|x| {
                  let mut c = crate::control::command::ClipIn::of(x, p);
@@ -468757,7 +468781,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2
                      c.length = b - a;
                  }
                  c
-@@ -5103,8 +5181,8 @@ impl App {
+@@ -5103,8 +5193,8 @@ impl App {
              (Render::Tracks { .. }, Err(e)) => format!("Export tracks: {e}"),
              (Render::Armed { .. }, Err(e)) => format!("Render armed tracks: {e}"),
              (Render::Armed { at }, Ok((_, files))) => crate::disk_rec_menu::place(&mut self.state, at, &files),
