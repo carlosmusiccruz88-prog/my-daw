@@ -459907,7 +459907,7 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..19dbb83aab73863a0faecc0a8dd26734e49eae93 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..44ab1f88e08a4a2a8249bbf944a6fad53ed86f30 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -460118,11 +460118,11 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..19dbb83aab73863a0faecc0a8dd26734
              Key::Character(c) if ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("m") => self.toggle_metronome(),
              Key::Character(c) if ctrl && !alt && self.shift && c.eq_ignore_ascii_case("m") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT_MIDI)),
              // The record options (spec: ui/recording.md §3); a focused playlist or the piano roll took Ctrl+B / Ctrl+P
-@@ -8284,6 +8406,53 @@ impl App {
+@@ -8284,6 +8406,59 @@ impl App {
              Key::Character(c) if ctrl && !self.shift && !alt && c.eq_ignore_ascii_case("h") => self.stop_sound(),
              Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT)),
              Key::Character(c) if ctrl && self.shift && !alt && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT_MP3)),
-+            // Recortar el silencio del inicio y del final de los clips de audio (Arranger).
++            // Ctrl+Shift+T: menu para recortar/compactar/partir los silencios de clips de audio.
 +            Key::Character(c) if ctrl && self.shift && !alt && c.eq_ignore_ascii_case("t") => {
 +                let (mx, my) = self.mouse;
 +                let sel_dbg = format!("{:?}", self.state.playlist.sel);
@@ -460131,22 +460131,19 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..19dbb83aab73863a0faecc0a8dd26734
 +                crate::clip_chop::diag(format!(
 +                    "tecla Ctrl+Shift+T: sel={sel_dbg} mouse=({mx:.0},{my:.0}) grid={grid_on} last_clip={last_clip:?}"
 +                ));
-+                // Objetivos: la seleccion si contiene clips de audio; si no, el clip bajo el cursor;
-+                // si el cursor no esta sobre ninguno, el ultimo clip clicado.
++                // Objetivos: clips de audio seleccionados; si no, el clip bajo el cursor;
++                // si el cursor no esta sobre ninguno, el ultimo clip clicado. Solo se conservan clips de audio.
 +                let mut targets: Vec<usize> = self.state.playlist.sel.clone();
-+                let audio_sel = targets
-+                    .iter()
-+                    .filter(|&&i| crate::clip_chop::clip_is_audio(&self.state, i))
-+                    .count();
-+                if audio_sel == 0 {
++                targets.retain(|&i| crate::clip_chop::clip_is_audio(&self.state, i));
++                if targets.is_empty() {
 +                    let mut fallback: Option<usize> = None;
 +                    if let Some(grid) = self.pl_grid() {
 +                        let g = crate::playlist::PGeom::new(&self.state, grid);
-+                        if let Some(i) =
-+                            crate::playlist::clip_at(&self.state.session, &g, mx, my)
-+                        {
-+                            crate::clip_chop::diag(format!("respaldo por cursor: clip {i}"));
-+                            fallback = Some(i);
++                        if let Some(i) = crate::playlist::clip_at(&self.state.session, &g, mx, my) {
++                            if crate::clip_chop::clip_is_audio(&self.state, i) {
++                                crate::clip_chop::diag(format!("respaldo por cursor: clip {i}"));
++                                fallback = Some(i);
++                            }
 +                        }
 +                    }
 +                    if fallback.is_none() {
@@ -460161,12 +460158,21 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..19dbb83aab73863a0faecc0a8dd26734
 +                        targets = vec![i];
 +                    }
 +                }
-+                let rep = crate::clip_chop::trim_silence(&mut self.state, &targets);
-+                crate::clip_chop::diag(format!(
-+                    "resultado: changed={} targets={}",
-+                    rep.changed, rep.targets
-+                ));
-+                self.state.message = Some(rep.message());
++                if targets.is_empty() {
++                    self.state.message = Some(
++                        "Pon el cursor sobre un clip de audio (o seleccionarlo) y pulsa Ctrl+Shift+T."
++                            .to_string(),
++                    );
++                } else {
++                    crate::clip_chop::diag(format!(
++                        "menu abierto con {} objetivo(s): {targets:?}",
++                        targets.len()
++                    ));
++                    let items = crate::clip_chop::trim_menu_items(targets);
++                    let (x, y) = if mx >= 0.0 && my >= 0.0 { (mx, my) } else { (420.0, 260.0) };
++                    self.state.playlist.popup =
++                        Some(crate::playlist::Popup { x, y, items, sub: None, scroll: [0; 2] });
++                }
 +                self.invalidate();
 +            }
              Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("n") => self.act(Action::MenuItem(0, views::menus::FILE_SAVE_VERSION)),
@@ -462504,10 +462510,10 @@ literal 0
 HcmV?d00001
 
 diff --git a/crates/os-app/src/clip_chop.rs b/crates/os-app/src/clip_chop.rs
-index d9540c2632f1dc14cfa726cddd3d193c44a632d6..7a441d1aadd457d8c1aae8ebe9a3bbf30b0a8c65 100644
+index d9540c2632f1dc14cfa726cddd3d193c44a632d6..2cdca80d865b42ecb60a7e02aecb3fdd9e23fb99 100644
 --- a/crates/os-app/src/clip_chop.rs
 +++ b/crates/os-app/src/clip_chop.rs
-@@ -127,6 +127,243 @@ pub fn chop(s: &mut State, idx: &[usize], unit: Unit, seed: u64) -> usize {
+@@ -127,6 +127,656 @@ pub fn chop(s: &mut State, idx: &[usize], unit: Unit, seed: u64) -> usize {
      })
  }
  
@@ -462534,7 +462540,20 @@ index d9540c2632f1dc14cfa726cddd3d193c44a632d6..7a441d1aadd457d8c1aae8ebe9a3bbf3
 +        .is_some_and(|p| !p.is_empty())
 +}
 +
-+/// Resultado de un intento de recorte, para el mensaje de la barra y el diagnostico.
++/// Que limpieza de silencios aplica el comando de Ctrl+Shift+T (el usuario elige en el menu).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TrimMode {
++    /// Solo recorta el silencio del inicio y del final.
++    Edges,
++    /// Extremos y acorta los huecos internos largos dejando una pausa natural.
++    LongPauses,
++    /// Extremos y reduce casi todos los huecos internos a una pausa minima.
++    Tight,
++    /// No mueve nada: parte el clip en frases en cada pausa interna.
++    Split,
++}
++
++/// Resultado de un intento de limpieza, para el mensaje de la barra y el diagnostico.
 +#[derive(Debug, Default)]
 +pub struct TrimReport {
 +    /// Clips entregados a la funcion (seleccion o respaldo).
@@ -462543,29 +462562,69 @@ index d9540c2632f1dc14cfa726cddd3d193c44a632d6..7a441d1aadd457d8c1aae8ebe9a3bbf3
 +    pub audio: usize,
 +    /// Clips cuyo archivo de audio se leyo bien.
 +    pub loaded: usize,
-+    /// Clips recortados (un plan aplicado cada uno).
++    /// Clips modificados (recortados, compactados o partidos).
 +    pub changed: usize,
-+    /// Audio leido pero sin silencio recortable en los extremos.
++    /// Fragmentos resultantes (o cortes hechos en el modo Split).
++    pub pieces: usize,
++    /// Audio leido pero sin silencio recortable.
 +    pub silent: usize,
 +    /// Audio cuya ruta no se pudo leer.
 +    pub missing: usize,
 +}
 +
 +impl TrimReport {
-+    /// Mensaje corto para la barra de estado segun el resultado.
-+    pub fn message(&self) -> String {
++    /// Mensaje corto para la barra de estado segun el modo y el resultado.
++    pub fn message(&self, mode: TrimMode) -> String {
 +        if self.changed > 0 {
-+            format!("Silencio recortado en {} clip(s)", self.changed)
-+        } else if self.targets == 0 {
++            return match mode {
++                TrimMode::Edges => format!("Silencio recortado en {} clip(s)", self.changed),
++                TrimMode::LongPauses | TrimMode::Tight => format!(
++                    "Silencios compactados en {} clip(s): {} fragmento(s)",
++                    self.changed, self.pieces
++                ),
++                TrimMode::Split => {
++                    format!("Clip(s) partido(s) en frases: {} corte(s)", self.pieces)
++                }
++            };
++        }
++        if self.targets == 0 {
 +            "Pon el cursor sobre un clip de audio (o seleccionarlo) y pulsa Ctrl+Shift+T.".to_string()
 +        } else if self.audio == 0 {
 +            "Eso no es un clip de audio: elige una grabacion o clip de audio del Arreglador.".to_string()
 +        } else if self.loaded == 0 || self.missing > 0 {
 +            "No pude leer el archivo de audio del clip: puede que se haya movido o borrado.".to_string()
++        } else if mode == TrimMode::Split {
++            "No se encontraron pausas internas lo bastante largas para cortar.".to_string()
 +        } else {
-+            "No se detecto silencio en los extremos (el clip puede estar ya recortado o tener mucho ruido de fondo).".to_string()
++            "No se detecto silencio recortable (el clip puede estar ya limpio o tener mucho ruido de fondo).".to_string()
 +        }
 +    }
++}
++
++/// Las cuatro opciones de limpieza, para el menu del atajo y el submenu del clip.
++fn trim_actions(targets: Vec<usize>) -> Vec<crate::playlist::PItem> {
++    use crate::playlist::{Cmd, PItem};
++    vec![
++        PItem::new("Solo extremos (inicio y final)", Cmd::TrimSilence(TrimMode::Edges, targets.clone())),
++        PItem::new("Extremos + pausas largas (natural)", Cmd::TrimSilence(TrimMode::LongPauses, targets.clone())),
++        PItem::new("Extremos + cerrar casi todos los huecos", Cmd::TrimSilence(TrimMode::Tight, targets.clone())),
++        PItem::sep(),
++        PItem::new("Solo cortar en frases (no mueve el audio)", Cmd::TrimSilence(TrimMode::Split, targets)),
++    ]
++}
++
++/// El menu emergente de Ctrl+Shift+T: cabecera y opciones para los `targets` ya resueltos.
++pub fn trim_menu_items(targets: Vec<usize>) -> Vec<crate::playlist::PItem> {
++    use crate::playlist::PItem;
++    let mut items = vec![PItem::head("Recortar silencio del clip")];
++    items.extend(trim_actions(targets));
++    items
++}
++
++/// La entrada ▸ "Recortar silencio" del menu contextual de un clip de audio (actua sobre ese clip).
++pub fn trim_submenu(i: usize) -> crate::playlist::PItem {
++    use crate::playlist::PItem;
++    PItem::sub("Recortar silencio", trim_actions(vec![i]))
 +}
 +
 +/// Por que un clip no entro en planes de recorte.
@@ -462585,15 +462644,24 @@ index d9540c2632f1dc14cfa726cddd3d193c44a632d6..7a441d1aadd457d8c1aae8ebe9a3bbf3
 +    right: u32,
 +}
 +
-+/// Recorta el silencio del principio y del final de los clips de audio de `idx` (un solo paso de deshacer).
-+/// Solo clips de audio normales (no invertidos). El umbral se adapta al ruido de fondo de cada archivo.
-+pub fn trim_silence(s: &mut State, idx: &[usize]) -> TrimReport {
-+    let mut rep = TrimReport { targets: idx.len(), ..TrimReport::default() };
++/// Punto de entrada del menu: aplica el `mode` elegido a los clips `idx`, en un solo paso de deshacer.
++pub fn trim_silence(s: &mut State, idx: &[usize], mode: TrimMode) -> TrimReport {
 +    diag(format!(
-+        "===== Ctrl+Shift+T: {} objetivo(s), {} clip(s) en el arreglador",
++        "===== Ctrl+Shift+T modo {mode:?}: {} objetivo(s), {} clip(s) en el arreglador",
 +        idx.len(),
 +        clips(&s.session).len()
 +    ));
++    match mode {
++        TrimMode::Edges => trim_edges(s, idx),
++        TrimMode::LongPauses | TrimMode::Tight => compact(s, idx, mode),
++        TrimMode::Split => split_phrases(s, idx),
++    }
++}
++
++/// Recorta el silencio del principio y del final de los clips de audio de `idx` (un solo paso de deshacer).
++/// Solo clips de audio normales (no invertidos). El umbral se adapta al ruido de fondo de cada archivo.
++fn trim_edges(s: &mut State, idx: &[usize]) -> TrimReport {
++    let mut rep = TrimReport { targets: idx.len(), ..TrimReport::default() };
 +    let mut plans: Vec<TrimPlan> = Vec::new();
 +    for &i in idx {
 +        match plan_trim(s, i) {
@@ -462631,9 +462699,10 @@ index d9540c2632f1dc14cfa726cddd3d193c44a632d6..7a441d1aadd457d8c1aae8ebe9a3bbf3
 +            }
 +        });
 +        rep.changed = plans.len();
++        rep.pieces = plans.len();
 +    }
 +    diag(format!(
-+        "reporte: targets={} audio={} loaded={} changed={} silent={} missing={}",
++        "reporte extremos: targets={} audio={} loaded={} changed={} silent={} missing={}",
 +        rep.targets, rep.audio, rep.loaded, rep.changed, rep.silent, rep.missing
 +    ));
 +    rep
@@ -462748,9 +462817,390 @@ index d9540c2632f1dc14cfa726cddd3d193c44a632d6..7a441d1aadd457d8c1aae8ebe9a3bbf3
 +    Ok(TrimPlan { index: i, left: left_t, right: right_t })
 +}
 +
++// -----------------------------------------------------------------------------------------------------------
++// Silencios internos (entre frases): deteccion, compactacion de huecos y corte en frases.
++
++/// Colchon alrededor de cada frase (ms) para no comer ataques o respiraciones.
++const PAD_MS: f64 = 60.0;
++/// Huecos mas cortos que esto se consideran parte de una misma frase.
++const MERGE_GAP_MS: f64 = 150.0;
++/// Un hueco interno mayor que esto es "silencio largo" en el modo natural.
++const LONG_GAP_MS: f64 = 600.0;
++/// Pausa que deja el modo natural al compactar un hueco largo.
++const NATURAL_PAUSE_MS: f64 = 300.0;
++/// Pausa minima que deja el modo "cerrar casi todos los huecos".
++const TIGHT_PAUSE_MS: f64 = 110.0;
++
++/// La voz detectada en un clip para tratar sus silencios internos.
++struct PhraseInfo {
++    w0: f64,
++    w1: f64,
++    /// Milisegundos de fuente por tick (incluye la velocidad del clip).
++    rate: f64,
++    /// Extremos sonoros de cada frase (inicio, fin) en ms de la fuente, unidas las pausas minimas.
++    phrases: Vec<(f64, f64)>,
++}
++
++/// Carga el audio y detecta las frases con el mismo umbral adaptativo que el recorte de extremos.
++fn phrase_info(s: &State, i: usize) -> Result<PhraseInfo, Skip> {
++    let Some(c) = clips(&s.session).get(i).copied() else { return Err(Skip::NotAudio) };
++    let os_model::ClipSource::Channel(ch) = c.source else { return Err(Skip::NotAudio) };
++    let (w0, w1) = crate::playlist::play_window(&s.session, &c);
++    let (rate, rev) = crate::playlist::clip_rate(&s.session, &c);
++    if rev || rate <= 0.0 {
++        return Err(Skip::NotAudio);
++    }
++    let Some(path) = crate::playlist::channel_of(&s.session, ch)
++        .and_then(|x| x.sample_path.as_deref())
++        .filter(|p| !p.is_empty())
++    else {
++        return Err(Skip::NotAudio);
++    };
++    let file = os_session::plugins::resolve_sample(&s.session.settings, path);
++    let sample = match os_engine::sample::load(std::path::Path::new(&file)) {
++        Ok(x) => x,
++        Err(e) => {
++            diag(format!("clip {i}: no se pudo leer '{file}': {e}"));
++            return Err(Skip::Missing);
++        }
++    };
++    let n = sample.left.len().min(sample.right.len());
++    if n == 0 || sample.rate == 0 {
++        return Err(Skip::Missing);
++    }
++    let f0 = ((w0 / 1000.0) * f64::from(sample.rate)).round() as usize;
++    let f1 = ((w1 / 1000.0) * f64::from(sample.rate)).round() as usize;
++    let f0 = f0.min(n);
++    let f1 = f1.min(n).max(f0);
++    if f1 <= f0 {
++        return Err(Skip::Silent);
++    }
++    let sr = sample.rate;
++    let bs = (sr as usize / 100).max(64);
++    let nb = (f1 - f0 + bs - 1) / bs;
++    let mut rms: Vec<f32> = Vec::with_capacity(nb);
++    let mut peak = 0.0_f32;
++    for b in 0..nb {
++        let a = f0 + b * bs;
++        let z = (a + bs).min(f1);
++        let mut sum = 0.0_f64;
++        let mut cnt = 0usize;
++        for k in a..z {
++            let l = sample.left[k];
++            let r = sample.right.get(k).copied().unwrap_or(l);
++            let v = l.abs().max(r.abs());
++            if v > peak {
++                peak = v;
++            }
++            sum += f64::from(l) * f64::from(l) * 0.5 + f64::from(r) * f64::from(r) * 0.5;
++            cnt += 1;
++        }
++        rms.push((sum / cnt.max(1) as f64).sqrt() as f32);
++    }
++    let mut sorted = rms.clone();
++    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
++    let noise = sorted[sorted.len() / 5];
++    let thr = (noise * 4.0).max(0.006).min((peak * 0.35).max(0.02));
++    let loud: Vec<bool> = rms.iter().map(|&r| r > thr).collect();
++    // Tramos sonoros contiguos en bloques.
++    let mut runs: Vec<(usize, usize)> = Vec::new();
++    let mut b = 0usize;
++    while b < nb {
++        if !loud[b] {
++            b += 1;
++            continue;
++        }
++        let st = b;
++        let mut en = b;
++        while en + 1 < nb && loud[en + 1] {
++            en += 1;
++        }
++        runs.push((st, en));
++        b = en + 1;
++    }
++    if runs.is_empty() {
++        diag(format!("clip {i}: ningun tramo sonoro (thr={thr:.5})"));
++        return Err(Skip::Silent);
++    }
++    let block_ms = |blk: usize| (f0 + blk * bs) as f64 * 1000.0 / f64::from(sr);
++    let mut phrases: Vec<(f64, f64)> = Vec::new();
++    for (a, z) in runs {
++        let start = block_ms(a);
++        let end = block_ms(z + 1);
++        if let Some(last) = phrases.last_mut() {
++            if start - last.1 <= MERGE_GAP_MS {
++                last.1 = end;
++                continue;
++            }
++        }
++        phrases.push((start, end));
++    }
++    diag(format!(
++        "clip {i}: {} frase(s), thr={thr:.5}, noise={noise:.5}, peak={peak:.3}",
++        phrases.len()
++    ));
++    Ok(PhraseInfo { w0, w1, rate, phrases })
++}
++
++/// Un fragmento resultante de compactar: posicion/largo en ticks y ventana de fuente en ms.
++struct Piece {
++    pos: u32,
++    len: u32,
++    w0: f64,
++    w1: f64,
++}
++
++/// Un clip original y los fragmentos que lo sustituyen.
++struct CompactPlan {
++    index: usize,
++    template: os_model::Clip,
++    pieces: Vec<Piece>,
++}
++
++/// Modos que mueven el audio: reconstruye cada clip en fragmentos y acorta los huecos entre frases.
++fn compact(s: &mut State, idx: &[usize], mode: TrimMode) -> TrimReport {
++    let mut rep = TrimReport { targets: idx.len(), ..TrimReport::default() };
++    let mut plans: Vec<CompactPlan> = Vec::new();
++    for &i in idx {
++        let template = match clips(&s.session).get(i).copied() {
++            Some(c) => c,
++            None => continue,
++        };
++        let info = match phrase_info(s, i) {
++            Ok(v) => {
++                rep.audio += 1;
++                rep.loaded += 1;
++                v
++            }
++            Err(Skip::Silent) => {
++                rep.audio += 1;
++                rep.loaded += 1;
++                rep.silent += 1;
++                continue;
++            }
++            Err(Skip::Missing) => {
++                rep.audio += 1;
++                rep.missing += 1;
++                continue;
++            }
++            Err(Skip::NotAudio) => continue,
++        };
++        let n = info.phrases.len();
++        if n == 0 {
++            rep.silent += 1;
++            continue;
++        }
++        // Ventana A/B de cada frase y pausa de timeline tras ella.
++        let mut aa = vec![0.0_f64; n];
++        let mut bb = vec![0.0_f64; n];
++        let mut gap_after = vec![0.0_f64; n];
++        for k in 0..n {
++            let (ls, le) = info.phrases[k];
++            aa[k] = (ls - PAD_MS).max(info.w0);
++            bb[k] = (le + PAD_MS).min(info.w1);
++        }
++        for k in 0..n.saturating_sub(1) {
++            let le = info.phrases[k].1;
++            let ls = info.phrases[k + 1].0;
++            let g = ls - le;
++            let d = match mode {
++                TrimMode::Tight => g.min(TIGHT_PAUSE_MS),
++                _ => {
++                    if g > LONG_GAP_MS {
++                        NATURAL_PAUSE_MS
++                    } else {
++                        g
++                    }
++                }
++            };
++            if g <= d + 0.5 {
++                // El hueco cabe en la pausa deseada: se conserva entero repartido por mitad entre los fragmentos.
++                let mid = (le + ls) * 0.5;
++                bb[k] = mid;
++                aa[k + 1] = mid;
++                gap_after[k] = 0.0;
++            } else {
++                // Sobra silencio: cola y cabecera con colchon, y un silencio explicito entre los clips.
++                let tail = PAD_MS.min(d * 0.5);
++                let head = PAD_MS.min((d - tail).max(0.0));
++                bb[k] = le + tail;
++                aa[k + 1] = ls - head;
++                gap_after[k] = (d - tail - head).max(0.0);
++            }
++        }
++        let mut pieces: Vec<Piece> = Vec::with_capacity(n);
++        // El primer fragmento conserva su tiempo original (igual que el recorte del borde izquierdo): el silencio
++        // inicial se quita avanzando la ventana y la posicion al inicio de la voz. Solo los huecos internos se cierran
++        // y adelantan las frases posteriores.
++        let lead = ((aa[0] - info.w0) / info.rate).round().max(0.0) as u32;
++        let mut cursor = template.position.saturating_add(lead);
++        for k in 0..n {
++            let a = aa[k];
++            let b = bb[k].max(a + 1.0);
++            let len = ((b - a) / info.rate).round().max(1.0) as u32;
++            let w1 = a + info.rate * f64::from(len);
++            pieces.push(Piece { pos: cursor, len, w0: a, w1 });
++            cursor = cursor.saturating_add(len);
++            if k + 1 < n {
++                let gt = (gap_after[k] / info.rate).round().max(0.0) as u32;
++                cursor = cursor.saturating_add(gt);
++            }
++        }
++        rep.pieces += pieces.len();
++        diag(format!("clip {i}: compactado en {} fragmentos (modo {mode:?})", pieces.len()));
++        plans.push(CompactPlan { index: i, template, pieces });
++    }
++    let changed = plans.len();
++    if !plans.is_empty() {
++        // Reemplaza cada clip original por sus fragmentos, en el mismo orden y como un solo paso de deshacer.
++        arr_edit(s, ARRANGER_EDIT, |st| {
++            let mut by: std::collections::HashMap<usize, CompactPlan> =
++                plans.into_iter().map(|p| (p.index, p)).collect();
++            let old = {
++                let arr = crate::playlist::arr_mut(&mut st.session);
++                std::mem::take(&mut arr.clips)
++            };
++            let mut new: Vec<os_model::Clip> = Vec::with_capacity(old.len() + 8);
++            let mut sel: Vec<usize> = Vec::new();
++            for (j, old_clip) in old.into_iter().enumerate() {
++                if let Some(plan) = by.remove(&j) {
++                    for (k, pc) in plan.pieces.iter().enumerate() {
++                        let mut nc = plan.template;
++                        nc.position = pc.pos;
++                        nc.length = pc.len;
++                        nc.window = Some((pc.w0, pc.w1));
++                        nc.set_group(0);
++                        if k > 0 {
++                            nc.set_id(0);
++                        }
++                        sel.push(new.len());
++                        new.push(nc);
++                    }
++                } else {
++                    new.push(old_clip);
++                }
++            }
++            let arr = crate::playlist::arr_mut(&mut st.session);
++            arr.clips = new;
++            st.playlist.sel = sel;
++        });
++        rep.changed = changed;
++    }
++    diag(format!(
++        "reporte compact: targets={} changed={} pieces={} silent={} missing={}",
++        rep.targets, rep.changed, rep.pieces, rep.silent, rep.missing
++    ));
++    rep
++}
++
++/// Solo corta cada clip en los bordes de sus pausas internas (dos cortes por hueco): no mueve ni borra audio.
++fn split_phrases(s: &mut State, idx: &[usize]) -> TrimReport {
++    let mut rep = TrimReport { targets: idx.len(), ..TrimReport::default() };
++    // (indice del clip, cortes absolutos en ticks, ordenados de mayor a menor para split repetido sobre la pieza izquierda).
++    let mut jobs: Vec<(usize, Vec<u32>)> = Vec::new();
++    for &i in idx {
++        let c = match clips(&s.session).get(i).copied() {
++            Some(c) => c,
++            None => continue,
++        };
++        let info = match phrase_info(s, i) {
++            Ok(v) => {
++                rep.audio += 1;
++                rep.loaded += 1;
++                v
++            }
++            Err(Skip::Silent) => {
++                rep.audio += 1;
++                rep.loaded += 1;
++                rep.silent += 1;
++                continue;
++            }
++            Err(Skip::Missing) => {
++                rep.audio += 1;
++                rep.missing += 1;
++                continue;
++            }
++            Err(Skip::NotAudio) => continue,
++        };
++        let mut cuts: Vec<u32> = Vec::new();
++        for k in 0..info.phrases.len().saturating_sub(1) {
++            let end_sound = info.phrases[k].1;
++            let start_next = info.phrases[k + 1].0;
++            for m in [end_sound, start_next] {
++                let off = ((m - info.w0) / info.rate).round().max(0.0) as u32;
++                let tick = c.position.saturating_add(off);
++                if tick > c.position && tick < c.end() {
++                    cuts.push(tick);
++                }
++            }
++        }
++        cuts.sort_unstable();
++        cuts.dedup();
++        cuts.reverse();
++        if cuts.is_empty() {
++            rep.silent += 1;
++        } else {
++            rep.pieces += cuts.len();
++            jobs.push((i, cuts));
++        }
++    }
++    if !jobs.is_empty() {
++        arr_edit(s, ARRANGER_EDIT, |st| {
++            let mut sel = st.playlist.sel.clone();
++            for (i, cuts) in &jobs {
++                for &t in cuts {
++                    if let Some(j) = split(&mut st.session, *i, t) {
++                        if !sel.contains(&j) {
++                            sel.push(j);
++                        }
++                    }
++                }
++            }
++            st.playlist.sel = sel;
++        });
++        rep.changed = jobs.len();
++    }
++    diag(format!(
++        "reporte split: targets={} changed={} cortes={} silent={}",
++        rep.targets, rep.changed, rep.pieces, rep.silent
++    ));
++    rep
++}
++
  /// Beat Random's reorder: the content (windows) of the beat-long pieces among `pieces` change places at random; a
  /// shorter piece at either end keeps its own.
  fn shuffle(s: &mut State, pieces: &[usize], beat: u32, seed: &mut u64) {
+@@ -152,7 +802,7 @@ pub fn menu_items(s: &os_session::session::Session, i: usize) -> Vec<crate::play
+     if !has_regions {
+         by_regions = by_regions.off();
+     }
+-    vec![PItem::sub(
++    let chop = PItem::sub(
+         "Chop into",
+         vec![
+             PItem::new("Bar", Cmd::Chop(i, Unit::Bar)),
+@@ -160,7 +810,20 @@ pub fn menu_items(s: &os_session::session::Session, i: usize) -> Vec<crate::play
+             PItem::new("Beat Random", Cmd::Chop(i, Unit::BeatRandom)),
+             by_regions,
+         ],
+-    )]
++    );
++    let mut items = vec![chop];
++    // El submenu de limpieza de silencios solo tiene sentido en un clip de audio con archivo.
++    let audio = clips(s)
++        .get(i)
++        .and_then(|c| match c.source {
++            os_model::ClipSource::Channel(ch) => crate::playlist::channel_of(s, ch),
++            _ => None,
++        })
++        .is_some_and(|ch| ch.sample_path.as_deref().is_some_and(|p| !p.is_empty()));
++    if audio {
++        items.push(trim_submenu(i));
++    }
++    items
+ }
+ 
+ /// The clips a Chop into entry on clip `i` acts on: the selected audio clips when `i` is selected, else `i` alone
 diff --git a/crates/os-app/src/cons_dlg.rs b/crates/os-app/src/cons_dlg.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..4a22ff0937d63c95a1c896cd97edcf37d2cb834b
@@ -463144,10 +463594,16 @@ index ea55a6bcb28a88bf163ea6564da50a255cd612bd..3144fc1532c269c9e912c64285b93c69
                  pat_mut(&mut s.session, n).name = name;
              }
 diff --git a/crates/os-app/src/playlist.rs b/crates/os-app/src/playlist.rs
-index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165ef384dd45 100644
+index be4e52ef26ca3d9334472b60e61f99cf889f4306..23cf6cd775c60a9c84b303c08c0887c2924171f0 100644
 --- a/crates/os-app/src/playlist.rs
 +++ b/crates/os-app/src/playlist.rs
-@@ -462,6 +462,10 @@ pub enum Cmd {
+@@ -458,10 +458,16 @@ pub enum Cmd {
+     AutoCrossfades,
+     /// The audio clip menu's Chop into ▸ entries, on the clip (spec: ui/playlist-chop.md §1).
+     Chop(usize, crate::clip_chop::Unit),
++    /// Ctrl+Shift+T's silence menu: the chosen cleaning mode and the clip indices resolved when it opened.
++    TrimSilence(crate::clip_chop::TrimMode, Vec<usize>),
+     /// Edit ▸ Merge pattern clips (false) / Merge similar pattern clips (true); the track menu's Merge pattern clips
      /// (spec: ui/playlist-merge-tracks.md §1, §2).
      MergeClips(bool),
      MergeTrack(u16),
@@ -463158,7 +463614,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
      /// Edit ▸ Merge automation clips (Ctrl+Alt+G; spec: ui/playlist-merge-tracks.md §2).
      MergeAutomation,
      /// Tools ▸ Clone selected playlist track(s); the track menu's Clone... (spec: ui/playlist-merge-tracks.md §3).
-@@ -1486,11 +1490,8 @@ pub fn duplicate(s: &mut State) {
+@@ -1486,11 +1492,8 @@ pub fn duplicate(s: &mut State) {
      let (Some(a), Some(b)) = (cs.iter().map(|c| c.position).min(), cs.iter().map(Clip::end).max()) else { return };
      let span = match s.playlist.range {
          Some((r0, r1)) if r1 > r0 => r1 - r0,
@@ -463172,7 +463628,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
      };
      let arr = arr_mut(&mut s.session);
      let first = arr.clips.len();
-@@ -1705,7 +1706,7 @@ pub fn make_unique(s: &mut State, idx: &[usize]) -> Vec<u16> {
+@@ -1705,7 +1708,7 @@ pub fn make_unique(s: &mut State, idx: &[usize]) -> Vec<u16> {
          let ClipSource::Pattern(n) = c.source else { continue };
          let next = top.max(n) + 1;
          top = next;
@@ -463181,7 +463637,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
          copies.push(Command::CopyPattern { from: n, to: next, name: Some(format!("{base} #2")) });
          if let Some(cl) = arr_mut(&mut s.session).clips.get_mut(i) {
              cl.source = ClipSource::Pattern(next);
-@@ -2420,7 +2421,7 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
+@@ -2420,7 +2423,7 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
      .into_iter()
      .map(|(n, c)| PItem::new(n, Cmd::TrackColor(t, c)))
      .collect();
@@ -463190,7 +463646,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
          PItem::head("Track"),
          PItem::new("Rename...", Cmd::TrackRename(t)),
          PItem::sub("Color", colors),
-@@ -2435,6 +2436,7 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
+@@ -2435,6 +2438,7 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
          PItem::new("Collapse group", Cmd::GroupCollapse(t))
              .mark(Mark::Check(group_track(&s.session, t).or(Some(t)).and_then(|g| track_info(&s.session, g)).is_some_and(|x| x.collapsed))),
          PItem::new("Merge pattern clips", Cmd::MergeTrack(t)),
@@ -463198,7 +463654,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
          PItem::sep(),
          PItem::new("Insert one", Cmd::TrackInsert(t)),
          PItem::new("Delete one", Cmd::TrackDelete(t)),
-@@ -2444,6 +2446,19 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
+@@ -2444,6 +2448,19 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
          PItem::sep(),
          PItem::sub("Performance settings", perf_items(&s.session, t)),
      ];
@@ -463218,7 +463674,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
      Popup { x, y, items, sub: None, scroll: [0; 2] }
  }
  
-@@ -4146,6 +4161,17 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
+@@ -4146,6 +4163,17 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
              app.invalidate();
              return None;
          }
@@ -463236,7 +463692,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
          Cmd::Consolidate => {
              let m = consolidate(app);
              app.invalidate();
-@@ -4281,7 +4307,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
+@@ -4281,7 +4309,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
              Some(format!("Snap: {}", s.playlist.snap.label()))
          }
          Cmd::DeleteSpace => (!arr_edit(s, ARRANGER_EDIT, delete_space)).then(|| "Delete space: make a time selection first (right-drag the ruler)".into()),
@@ -463245,7 +463701,18 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
          Cmd::StretchMode => {
              s.playlist.stretch = !s.playlist.stretch;
              Some(if s.playlist.stretch { "Stretch mode on: resizing an audio clip stretches it".into() } else { "Stretch mode off".into() })
-@@ -4870,7 +4896,7 @@ pub fn quantize_starts(s: &mut State) -> String {
+@@ -4485,6 +4513,10 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
+             crate::clip_chop::chop(s, &idx, unit, seed);
+             None
+         }
++        Cmd::TrimSilence(mode, idx) => {
++            let rep = crate::clip_chop::trim_silence(s, &idx, mode);
++            Some(rep.message(mode))
++        }
+ 
+         Cmd::MergeClips(everywhere) => crate::playlist_merge::merge_selected(s, everywhere),
+         Cmd::MergeTrack(t) => crate::playlist_merge::merge_track(s, t),
+@@ -4870,7 +4902,7 @@ pub fn quantize_starts(s: &mut State) -> String {
  pub enum Render {
      /// Consolidate: the clips `used` (arranger indices) over `a..b` render to `file` (claimed empty beforehand,
      /// `claim_consolidated`); they are muted and a clip of it goes on `track` at `a`.
@@ -463254,7 +463721,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
      /// Export all playlist tracks (and FILE ▸ Export all playlist track groups, `crate::group_export`): `todo` files
      /// are still to render, one at a time, from `audible` clips, into `dir`.
      Tracks { todo: Vec<Part>, audible: Vec<Clip>, dir: PathBuf, written: usize },
-@@ -4972,6 +4998,50 @@ fn next_track(app: &mut App) -> String {
+@@ -4972,6 +5004,50 @@ fn next_track(app: &mut App) -> String {
  /// and effects; the source clips are muted and the new clip goes on the first free track. The render runs as an
  /// export; `App::playlist_render_done` places the clip.
  pub fn consolidate(app: &mut App) -> String {
@@ -463305,7 +463772,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
      if app.state.session.export.is_some() {
          return "Consolidate: another render is running".into();
      }
-@@ -5024,9 +5094,10 @@ pub fn consolidate(app: &mut App) -> String {
+@@ -5024,9 +5100,10 @@ pub fn consolidate(app: &mut App) -> String {
          Err(e) => return format!("Consolidate: {e}"),
      };
      let stem = file.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -463318,7 +463785,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
      app.start_export_of(job, p, true);
      "Consolidating...".into()
  }
-@@ -5048,7 +5119,7 @@ fn claim_consolidated(dir: &Path) -> std::io::Result<PathBuf> {
+@@ -5048,7 +5125,7 @@ fn claim_consolidated(dir: &Path) -> std::io::Result<PathBuf> {
  }
  
  /// Places a finished Consolidate's file: the source clips muted and a clip of the render on `track`, one undo step.
@@ -463327,7 +463794,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
      let path = file.to_string_lossy().into_owned();
      if s.session.samples.wave(&s.session.settings, &path).is_none() {
          return format!("Consolidate: could not read back {}", file.display());
-@@ -5076,7 +5147,8 @@ fn consolidate_place(s: &mut State, a: u32, b: u32, used: &[usize], track: u16,
+@@ -5076,7 +5153,8 @@ fn consolidate_place(s: &mut State, a: u32, b: u32, used: &[usize], track: u16,
              .iter()
              .map(|x| {
                  let mut c = crate::control::command::ClipIn::of(x, p);
@@ -463337,7 +463804,7 @@ index be4e52ef26ca3d9334472b60e61f99cf889f4306..e5b64e4dcd8a69281e8088213bfa165e
                      c.length = b - a;
                  }
                  c
-@@ -5103,8 +5175,8 @@ impl App {
+@@ -5103,8 +5181,8 @@ impl App {
              (Render::Tracks { .. }, Err(e)) => format!("Export tracks: {e}"),
              (Render::Armed { .. }, Err(e)) => format!("Render armed tracks: {e}"),
              (Render::Armed { at }, Ok((_, files))) => crate::disk_rec_menu::place(&mut self.state, at, &files),
