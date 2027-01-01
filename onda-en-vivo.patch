@@ -459907,7 +459907,7 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..ed41716c73ff7ad7f9077e85d766b8887b6919f0 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..4cfa4cb649e400f6a8d0162b4880ffb2b1624aff 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -460109,6 +460109,15 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..ed41716c73ff7ad7f9077e85d766b888
              // spec: ui/tempo-tapper.md §1
              Key::Named(NamedKey::F5) if ctrl => self.act(Action::ToggleWin(Win::Tapper)),
              Key::Named(NamedKey::F7) if alt && !ctrl => self.act(Action::ToggleWin(Win::Touch)),
+@@ -8227,7 +8349,7 @@ impl App {
+                     s.piano.range = Some((0, piano::pattern_end(&s.session)));
+                 }
+             }
+-            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("t") => self.toggle_typing(),
++            Key::Character(c) if ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("t") => self.toggle_typing(),
+             Key::Character(c) if ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("m") => self.toggle_metronome(),
+             Key::Character(c) if ctrl && !alt && self.shift && c.eq_ignore_ascii_case("m") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT_MIDI)),
+             // The record options (spec: ui/recording.md §3); a focused playlist or the piano roll took Ctrl+B / Ctrl+P
 @@ -8284,6 +8406,17 @@ impl App {
              Key::Character(c) if ctrl && !self.shift && !alt && c.eq_ignore_ascii_case("h") => self.stop_sound(),
              Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT)),
