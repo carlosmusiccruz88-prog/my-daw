@@ -459907,7 +459907,7 @@ z1}+hBks0SfI8Th%*uiUIE4r|yg4t%XDVca(NoIG9k7IOZret_rfAoLy8B4(EdSr|M
 O0000<MNUMnLSTaGR-Z%w
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..4cfa4cb649e400f6a8d0162b4880ffb2b1624aff 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..19dbb83aab73863a0faecc0a8dd26734e49eae93 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -460118,19 +460118,55 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..4cfa4cb649e400f6a8d0162b4880ffb2
              Key::Character(c) if ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("m") => self.toggle_metronome(),
              Key::Character(c) if ctrl && !alt && self.shift && c.eq_ignore_ascii_case("m") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT_MIDI)),
              // The record options (spec: ui/recording.md §3); a focused playlist or the piano roll took Ctrl+B / Ctrl+P
-@@ -8284,6 +8406,17 @@ impl App {
+@@ -8284,6 +8406,53 @@ impl App {
              Key::Character(c) if ctrl && !self.shift && !alt && c.eq_ignore_ascii_case("h") => self.stop_sound(),
              Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT)),
              Key::Character(c) if ctrl && self.shift && !alt && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT_MP3)),
-+            // Recortar el silencio del inicio y del final de los clips de audio seleccionados (Arranger).
++            // Recortar el silencio del inicio y del final de los clips de audio (Arranger).
 +            Key::Character(c) if ctrl && self.shift && !alt && c.eq_ignore_ascii_case("t") => {
-+                let sel = self.state.playlist.sel.clone();
-+                let n = crate::clip_chop::trim_silence(&mut self.state, &sel);
-+                self.state.message = Some(if n > 0 {
-+                    format!("Silencio recortado en {n} clip(s)")
-+                } else {
-+                    "Selecciona un clip de audio con audio para recortar su silencio".to_string()
-+                });
++                let (mx, my) = self.mouse;
++                let sel_dbg = format!("{:?}", self.state.playlist.sel);
++                let grid_on = self.pl_grid().is_some();
++                let last_clip = self.state.playlist.last_clip.map(|(i, _)| i);
++                crate::clip_chop::diag(format!(
++                    "tecla Ctrl+Shift+T: sel={sel_dbg} mouse=({mx:.0},{my:.0}) grid={grid_on} last_clip={last_clip:?}"
++                ));
++                // Objetivos: la seleccion si contiene clips de audio; si no, el clip bajo el cursor;
++                // si el cursor no esta sobre ninguno, el ultimo clip clicado.
++                let mut targets: Vec<usize> = self.state.playlist.sel.clone();
++                let audio_sel = targets
++                    .iter()
++                    .filter(|&&i| crate::clip_chop::clip_is_audio(&self.state, i))
++                    .count();
++                if audio_sel == 0 {
++                    let mut fallback: Option<usize> = None;
++                    if let Some(grid) = self.pl_grid() {
++                        let g = crate::playlist::PGeom::new(&self.state, grid);
++                        if let Some(i) =
++                            crate::playlist::clip_at(&self.state.session, &g, mx, my)
++                        {
++                            crate::clip_chop::diag(format!("respaldo por cursor: clip {i}"));
++                            fallback = Some(i);
++                        }
++                    }
++                    if fallback.is_none() {
++                        if let Some((i, _)) = self.state.playlist.last_clip {
++                            if crate::clip_chop::clip_is_audio(&self.state, i) {
++                                crate::clip_chop::diag(format!("respaldo por ultimo clic: clip {i}"));
++                                fallback = Some(i);
++                            }
++                        }
++                    }
++                    if let Some(i) = fallback {
++                        targets = vec![i];
++                    }
++                }
++                let rep = crate::clip_chop::trim_silence(&mut self.state, &targets);
++                crate::clip_chop::diag(format!(
++                    "resultado: changed={} targets={}",
++                    rep.changed, rep.targets
++                ));
++                self.state.message = Some(rep.message());
 +                self.invalidate();
 +            }
              Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("n") => self.act(Action::MenuItem(0, views::menus::FILE_SAVE_VERSION)),
@@ -462468,86 +462504,248 @@ literal 0
 HcmV?d00001
 
 diff --git a/crates/os-app/src/clip_chop.rs b/crates/os-app/src/clip_chop.rs
-index d9540c2632f1dc14cfa726cddd3d193c44a632d6..5895f0b284e539336db4bd834d411085a19fa31b 100644
+index d9540c2632f1dc14cfa726cddd3d193c44a632d6..7a441d1aadd457d8c1aae8ebe9a3bbf30b0a8c65 100644
 --- a/crates/os-app/src/clip_chop.rs
 +++ b/crates/os-app/src/clip_chop.rs
-@@ -127,6 +127,81 @@ pub fn chop(s: &mut State, idx: &[usize], unit: Unit, seed: u64) -> usize {
+@@ -127,6 +127,243 @@ pub fn chop(s: &mut State, idx: &[usize], unit: Unit, seed: u64) -> usize {
      })
  }
  
-+/// Recorta el silencio del principio y del final de los clips de audio seleccionados (un solo paso de deshacer).
-+/// Solo clips de audio normales (no invertidos). Devuelve cuantos clips se recortaron.
-+pub fn trim_silence(s: &mut State, idx: &[usize]) -> usize {
-+    let plans: Vec<TrimPlan> = idx.iter().filter_map(|&i| plan_trim(s, i)).collect();
-+    if plans.is_empty() {
-+        return 0;
++/// Linea de diagnostico del recorte de silencio: se anexa a `%TEMP%\raptor-trim.log` para poder ver exactamente
++/// que ocurrio si el usuario reporta que el atajo no recorta.
++pub fn diag(msg: impl AsRef<str>) {
++    use std::io::Write;
++    let path = std::env::temp_dir().join("raptor-trim.log");
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let secs = std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .map(|d| d.as_secs())
++            .unwrap_or(0);
++        let _ = writeln!(f, "[{secs}] {}", msg.as_ref());
 +    }
-+    arr_edit(s, ARRANGER_EDIT, |st| {
-+        let arr = crate::playlist::arr_mut(&mut st.session);
-+        for p in &plans {
-+            if let Some(c) = arr.clips.get_mut(p.index) {
-+                c.position = p.position;
-+                c.length = p.length;
-+                c.window = Some((p.w0, p.w1));
-+            }
-+        }
-+    });
-+    plans.len()
 +}
 +
++/// `true` si el clip `i` es un clip de audio (canal con una ruta de muestra no vacia).
++pub fn clip_is_audio(s: &State, i: usize) -> bool {
++    let Some(c) = clips(&s.session).get(i).copied() else { return false };
++    let os_model::ClipSource::Channel(ch) = c.source else { return false };
++    crate::playlist::channel_of(&s.session, ch)
++        .and_then(|x| x.sample_path.as_deref())
++        .is_some_and(|p| !p.is_empty())
++}
++
++/// Resultado de un intento de recorte, para el mensaje de la barra y el diagnostico.
++#[derive(Debug, Default)]
++pub struct TrimReport {
++    /// Clips entregados a la funcion (seleccion o respaldo).
++    pub targets: usize,
++    /// Clips que resultaron ser de audio con ruta.
++    pub audio: usize,
++    /// Clips cuyo archivo de audio se leyo bien.
++    pub loaded: usize,
++    /// Clips recortados (un plan aplicado cada uno).
++    pub changed: usize,
++    /// Audio leido pero sin silencio recortable en los extremos.
++    pub silent: usize,
++    /// Audio cuya ruta no se pudo leer.
++    pub missing: usize,
++}
++
++impl TrimReport {
++    /// Mensaje corto para la barra de estado segun el resultado.
++    pub fn message(&self) -> String {
++        if self.changed > 0 {
++            format!("Silencio recortado en {} clip(s)", self.changed)
++        } else if self.targets == 0 {
++            "Pon el cursor sobre un clip de audio (o seleccionarlo) y pulsa Ctrl+Shift+T.".to_string()
++        } else if self.audio == 0 {
++            "Eso no es un clip de audio: elige una grabacion o clip de audio del Arreglador.".to_string()
++        } else if self.loaded == 0 || self.missing > 0 {
++            "No pude leer el archivo de audio del clip: puede que se haya movido o borrado.".to_string()
++        } else {
++            "No se detecto silencio en los extremos (el clip puede estar ya recortado o tener mucho ruido de fondo).".to_string()
++        }
++    }
++}
++
++/// Por que un clip no entro en planes de recorte.
++enum Skip {
++    /// No es clip de audio normal (patron, automatizacion, invertido, sin ruta).
++    NotAudio,
++    /// La ruta existe como audio pero el archivo no se pudo decodificar.
++    Missing,
++    /// Audio leido, pero no hay silencio recortable en los extremos.
++    Silent,
++}
++
++/// Cuantos ticks se come cada borde de un clip.
 +struct TrimPlan {
 +    index: usize,
-+    position: u32,
-+    length: u32,
-+    w0: f64,
-+    w1: f64,
++    left: u32,
++    right: u32,
 +}
 +
-+/// Calcula el recorte de un clip: primer y ultimo sample que superan un umbral de silencio, con un pequeno colchon.
-+fn plan_trim(s: &State, i: usize) -> Option<TrimPlan> {
-+    let c = clips(&s.session).get(i).copied()?;
-+    let os_model::ClipSource::Channel(ch) = c.source else { return None };
++/// Recorta el silencio del principio y del final de los clips de audio de `idx` (un solo paso de deshacer).
++/// Solo clips de audio normales (no invertidos). El umbral se adapta al ruido de fondo de cada archivo.
++pub fn trim_silence(s: &mut State, idx: &[usize]) -> TrimReport {
++    let mut rep = TrimReport { targets: idx.len(), ..TrimReport::default() };
++    diag(format!(
++        "===== Ctrl+Shift+T: {} objetivo(s), {} clip(s) en el arreglador",
++        idx.len(),
++        clips(&s.session).len()
++    ));
++    let mut plans: Vec<TrimPlan> = Vec::new();
++    for &i in idx {
++        match plan_trim(s, i) {
++            Ok(p) => {
++                rep.audio += 1;
++                rep.loaded += 1;
++                plans.push(p);
++            }
++            Err(Skip::Silent) => {
++                rep.audio += 1;
++                rep.loaded += 1;
++                rep.silent += 1;
++            }
++            Err(Skip::Missing) => {
++                rep.audio += 1;
++                rep.missing += 1;
++            }
++            Err(Skip::NotAudio) => {}
++        }
++    }
++    if !plans.is_empty() {
++        // Las mismas operaciones que arrastrar los bordes del clip, dentro de un solo paso de deshacer.
++        arr_edit(s, ARRANGER_EDIT, |st| {
++            for p in &plans {
++                let Some(orig) = clips(&st.session).get(p.index).copied() else { continue };
++                // Primero el borde derecho (acorta el largo) y luego el izquierdo (desplaza posicion y ventana).
++                let new_len = orig.length.saturating_sub(p.right).max(1);
++                crate::playlist::resize_right(&mut st.session, p.index, &orig, new_len);
++                let Some(orig2) = clips(&st.session).get(p.index).copied() else { continue };
++                let max_left = i64::from(orig2.length).saturating_sub(1);
++                let dt = i64::from(p.left).min(max_left).max(0);
++                if dt > 0 {
++                    crate::playlist::resize_left(&mut st.session, p.index, &orig2, dt);
++                }
++            }
++        });
++        rep.changed = plans.len();
++    }
++    diag(format!(
++        "reporte: targets={} audio={} loaded={} changed={} silent={} missing={}",
++        rep.targets, rep.audio, rep.loaded, rep.changed, rep.silent, rep.missing
++    ));
++    rep
++}
++
++/// Calcula el recorte de un clip: primer y ultimo bloque de ~10 ms que superan un umbral adaptativo de ruido,
++/// con un pequeno colchon para no comer ataques.
++fn plan_trim(s: &State, i: usize) -> Result<TrimPlan, Skip> {
++    let Some(c) = clips(&s.session).get(i).copied() else {
++        diag(format!("clip {i}: indice fuera de rango"));
++        return Err(Skip::NotAudio);
++    };
++    let os_model::ClipSource::Channel(ch) = c.source else {
++        diag(format!("clip {i}: la fuente no es un canal (no es audio)"));
++        return Err(Skip::NotAudio);
++    };
 +    let (w0, w1) = crate::playlist::play_window(&s.session, &c);
 +    let (rate, rev) = crate::playlist::clip_rate(&s.session, &c);
 +    // Los clips invertidos usan la ventana al reves; se omiten en esta version.
 +    if rev || rate <= 0.0 {
-+        return None;
++        diag(format!("clip {i}: invertido o velocidad invalida (rev={rev}, rate={rate})"));
++        return Err(Skip::NotAudio);
 +    }
-+    let path = crate::playlist::channel_of(&s.session, ch)
++    let Some(path) = crate::playlist::channel_of(&s.session, ch)
 +        .and_then(|x| x.sample_path.as_deref())
-+        .filter(|p| !p.is_empty())?;
++        .filter(|p| !p.is_empty())
++    else {
++        diag(format!("clip {i}: el canal {ch} no tiene ruta de muestra"));
++        return Err(Skip::NotAudio);
++    };
 +    let file = os_session::plugins::resolve_sample(&s.session.settings, path);
-+    let sample = os_engine::sample::load(std::path::Path::new(&file)).ok()?;
++    let sample = match os_engine::sample::load(std::path::Path::new(&file)) {
++        Ok(x) => x,
++        Err(e) => {
++            diag(format!("clip {i}: no se pudo leer '{file}': {e}"));
++            return Err(Skip::Missing);
++        }
++    };
 +    let n = sample.left.len().min(sample.right.len());
 +    if n == 0 || sample.rate == 0 {
-+        return None;
++        diag(format!("clip {i}: audio vacio o frecuencia 0 en '{file}'"));
++        return Err(Skip::Missing);
 +    }
-+    // Rango del archivo cubierto por la ventana actual del clip (en milisegundos de la fuente).
++    // Rango del archivo cubierto por la ventana actual del clip (milisegundos de la fuente).
 +    let f0 = ((w0 / 1000.0) * f64::from(sample.rate)).round() as usize;
 +    let f1 = ((w1 / 1000.0) * f64::from(sample.rate)).round() as usize;
 +    let f0 = f0.min(n);
 +    let f1 = f1.min(n).max(f0);
-+    // ~ -40 dBFS: por debajo se considera silencio.
-+    const THR: f32 = 0.01;
-+    let loud = |k: usize| sample.left[k].abs().max(sample.right[k].abs()) > THR;
-+    let first = (f0..f1).find(|&k| loud(k))?;
-+    let last = (f0..f1).rev().find(|&k| loud(k))?;
++    if f1 <= f0 {
++        diag(format!("clip {i}: ventana vacia w=({w0:.1},{w1:.1}) n={n}"));
++        return Err(Skip::Silent);
++    }
++    // RMS por bloque de ~10 ms y pico global del rango.
++    let bs = (sample.rate as usize / 100).max(64);
++    let nb = (f1 - f0 + bs - 1) / bs;
++    let mut rms: Vec<f32> = Vec::with_capacity(nb);
++    let mut peak = 0.0_f32;
++    for b in 0..nb {
++        let a = f0 + b * bs;
++        let z = (a + bs).min(f1);
++        let mut sum = 0.0_f64;
++        let mut cnt = 0usize;
++        for k in a..z {
++            let l = sample.left[k];
++            let r = sample.right.get(k).copied().unwrap_or(l);
++            let v = l.abs().max(r.abs());
++            if v > peak {
++                peak = v;
++            }
++            sum += f64::from(l) * f64::from(l) * 0.5 + f64::from(r) * f64::from(r) * 0.5;
++            cnt += 1;
++        }
++        rms.push((sum / cnt.max(1) as f64).sqrt() as f32);
++    }
++    // Piso de ruido: percentil 20 de los RMS de bloque (las pausas de una grabacion de voz con ruido de fondo).
++    let mut sorted = rms.clone();
++    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
++    let noise = sorted[sorted.len() / 5];
++    // Umbral: ~+12 dB por encima del ruido, con piso para silencio digital y techo por si la grabacion es muy ruidosa.
++    let thr = (noise * 4.0).max(0.006).min((peak * 0.35).max(0.02));
++    let Some(first_b) = rms.iter().position(|&r| r > thr) else {
++        diag(format!(
++            "clip {i}: ningun bloque supera el umbral (noise={noise:.5}, peak={peak:.3}, thr={thr:.5})"
++        ));
++        return Err(Skip::Silent);
++    };
++    let last_b = rms.iter().rposition(|&r| r > thr).unwrap_or(first_b);
++    let first_frame = f0 + first_b * bs;
++    let last_frame = (f0 + (last_b + 1) * bs).min(f1);
 +    let to_ms = |k: usize| k as f64 * 1000.0 / f64::from(sample.rate);
-+    // Colchon de 50 ms para no cortar el ataque o la respiracion.
-+    let pad = 50.0_f64;
-+    let a = (to_ms(first) - pad).max(w0);
-+    let b = (to_ms(last) + pad).min(w1);
++    // Colchon de 70 ms para no cortar el ataque, una respiracion o una consonante suave.
++    let pad = 70.0_f64;
++    let a = (to_ms(first_frame) - pad).max(w0);
++    let b = (to_ms(last_frame) + pad).min(w1);
 +    let left_t = ((a - w0) / rate).round().max(0.0) as u32;
 +    let right_t = ((w1 - b) / rate).round().max(0.0) as u32;
-+    if left_t + right_t >= c.length {
-+        return None;
++    let first_ms = to_ms(first_frame);
++    let last_ms = to_ms(last_frame);
++    let sr = sample.rate;
++    let clip_len = c.length;
++    diag(format!(
++        "clip {i}: file='{file}' sr={sr} n={n} win=({w0:.0},{w1:.0}) rate={rate:.4} noise={noise:.5} peak={peak:.3} thr={thr:.5} first={first_ms:.0}ms last={last_ms:.0}ms L={left_t} R={right_t} len={clip_len}"
++    ));
++    if left_t == 0 && right_t == 0 {
++        diag(format!("clip {i}: los bordes ya estan en su sitio, nada que recortar"));
++        return Err(Skip::Silent);
 +    }
-+    let length = c.length - left_t - right_t;
-+    let position = c.position + left_t;
-+    // Ventana cuantizada a la cuadricula de ticks, igual que al arrastrar un borde.
-+    let nw0 = w0 + f64::from(left_t) * rate;
-+    let nw1 = w1 - f64::from(right_t) * rate;
-+    Some(TrimPlan { index: i, position, length, w0: nw0, w1: nw1 })
++    if left_t + right_t >= c.length {
++        diag(format!("clip {i}: el recorte vaciaria el clip; se omite por seguridad"));
++        return Err(Skip::Silent);
++    }
++    Ok(TrimPlan { index: i, left: left_t, right: right_t })
 +}
 +
  /// Beat Random's reorder: the content (windows) of the beat-long pieces among `pieces` change places at random; a
