@@ -475570,7 +475570,7 @@ index c658f97b29110d6cfac6ae5917ad75abcba50074..3b73a1b3b9591b9e5f6c987cdd97e6f0
          return;
      }
 diff --git a/crates/os-app/src/views/mod.rs b/crates/os-app/src/views/mod.rs
-index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f1aee49d1 100644
+index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..7d806f575461448aa392cf5e719fbf33ed5b1d8c 100644
 --- a/crates/os-app/src/views/mod.rs
 +++ b/crates/os-app/src/views/mod.rs
 @@ -24,6 +24,7 @@ pub mod perf;
@@ -475595,7 +475595,7 @@ index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f
      ui.c.set_cover(None);
  
      // Workspace (§9): the theme's picture or the watermark, then docked windows on top.
-@@ -181,73 +185,85 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
+@@ -181,73 +185,114 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
      let top = work_y(s);
      let work = Rect::new(left, top, w - left, h - top);
      let docked = s.docked();
@@ -475665,6 +475665,38 @@ index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f
 -            Win::PluginPalette => ui.part(Seg::Win(win), a, |ui| plugin_palette::paint(ui, s, f)),
 -            _ => {}
 +        raptor::paint(ui, s, f);
++        // Ventanas flotantes (paleta de plugins, editores...): siguen abriendose encima de las 3 columnas.
++        let docked_at = s.z.iter().rposition(|&w| s.is_max(w));
++        for (i, &win) in s.z.iter().enumerate() {
++            if matches!(win, Win::Playlist | Win::Mixer) || docked_at.is_some_and(|d| i < d) || s.is_detached(win) || !s.shown(win) {
++                continue;
++            }
++            ui.win = Some(win);
++            let r = s.win_rect(win);
++            let a = paint_area(s, win);
++            ui.c.push_clip(a);
++            match win {
++                Win::PluginPalette => ui.part(Seg::Win(win), a, |ui| plugin_palette::paint(ui, s, f)),
++                Win::Plugin => ui.part(Seg::Win(win), a, |ui| channel_win::paint(ui, s, f)),
++                Win::PianoRoll => ui.part(Seg::Win(win), a, |ui| piano::paint(ui, s, r, f)),
++                Win::ChannelRack => ui.part(Seg::Win(win), a, |ui| rack::paint(ui, s, f)),
++                Win::Perf => ui.part(Seg::Win(win), a, |ui| perf::paint(ui, s, f)),
++                Win::Tapper => ui.part(Seg::Win(win), a, |ui| tapper::paint(ui, s, f)),
++                Win::Touch => ui.part(Seg::Win(win), a, |ui| touch::paint(ui, s, f)),
++                Win::Strum => ui.part(Seg::Win(win), a, |ui| strum::paint(ui, s, f)),
++                Win::NoteProps => ui.part(Seg::Win(win), a, |ui| note_props::paint(ui, s, f)),
++                Win::Arp => ui.part(Seg::Win(win), a, |ui| arpeggiate::paint(ui, s, f)),
++                Win::PianoDlg => ui.part(Seg::Win(win), a, |ui| piano_dlg::paint(ui, s, f)),
++                Win::Events => ui.part(Seg::Win(win), a, |ui| events::paint(ui, s, f)),
++                Win::Container => ui.part(Seg::Win(win), a, |ui| container::paint(ui, s, f)),
++                _ => {}
++            }
++            ui.c.pop_clip();
++            ui.win = None;
+         }
+-        browser::paint_drop_glows(ui, s, win);
+-        if let Some(l) = behind {
+-            ui.c.end_layer(l, opacity);
 +    } else {
 +        // spec: ui/flstheme.md §3 (BackMode, BackPicFilename); no watermark over a picture (`wallpaper`).
 +        if docked.is_none() && !crate::wallpaper::paint(ui, work) {
@@ -475686,10 +475718,7 @@ index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f
 +        if s.browser_shown() {
 +            let r = Rect::new(0.0, top, browser_w(s), h - top);
 +            ui.part(Seg::Browser, r, |ui| browser::paint(ui, s, r));
-         }
--        browser::paint_drop_glows(ui, s, win);
--        if let Some(l) = behind {
--            ui.c.end_layer(l, opacity);
++        }
 +        let _ = work;
 +        for (i, &win) in s.z.iter().enumerate() {
 +            // A detached window paints in its own native window (`paint_detached`).
@@ -475745,7 +475774,7 @@ index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f
      }
      if !s.toolbar.hidden {
          // At Toolbars scaling (spec: ui/ui-scaling.md §1): the band works in its own px, `k` of the window's each, so
-@@ -304,6 +320,8 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
+@@ -304,6 +349,8 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
      }
      // Message boxes and file dialogs go over everything (spec: ui/dialogs.md).
      dialog::paint(ui, s);
@@ -475754,7 +475783,7 @@ index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f
      if over_dialog && here {
          playlist::paint_overlays(ui, s);
      }
-@@ -382,6 +400,9 @@ pub fn resize_zones(ui: &mut Ui, s: &State, win: Win, r: Rect) {
+@@ -382,6 +429,9 @@ pub fn resize_zones(ui: &mut Ui, s: &State, win: Win, r: Rect) {
  
  /// Minimize / maximize / close buttons from `x0` at the title bar of a window at top `y`.
  pub fn window_buttons(ui: &mut Ui, win: Win, x0: f32, y: f32, _normal: Color, _hover: Color) {
@@ -475764,7 +475793,7 @@ index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f
      let (mut hovered, mut down) = (None, None);
      for (i, (hint, action)) in [
          ("Minimize window", Action::MinWin(win)),
-@@ -433,7 +454,9 @@ pub fn window_frame_ex(ui: &mut Ui, win: Win, r: Rect, title: &str, title_x: f32
+@@ -433,7 +483,9 @@ pub fn window_frame_ex(ui: &mut Ui, win: Win, r: Rect, title: &str, title_x: f32
      }
      // The title stops short of the window buttons (a narrow window cuts it).
      ui.c.text_clip(os_ui::Font::new(17), r.x + title_x, r.y + 1.0, (title_room(r, buttons) - title_x).max(0.0), t.text, title);
@@ -475775,7 +475804,7 @@ index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f
      // Minimize / maximize / close glyphs at the right (1862, 1881, 1901 at full width).
      if buttons {
          window_buttons(ui, win, r.right() - 64.0, r.y, t.text_dim.mix(t.glyph, 0.6), t.glyph);
-@@ -451,7 +474,7 @@ pub fn title_room(r: Rect, buttons: bool) -> f32 {
+@@ -451,7 +503,7 @@ pub fn title_room(r: Rect, buttons: bool) -> f32 {
  /// Returns the inner rect (laid out like the docked window) when `win` floats, else `None`.
  pub fn float_frame(ui: &mut Ui, s: &State, win: Win, r: Rect) -> Option<Rect> {
      let ws = &s.wins[win.slot()?];
@@ -475784,7 +475813,7 @@ index 1184abd7d4521886af91ca0860e6aa0c6d71dbb9..df84205093d6c6d771cac68f8bb93d8f
          return None;
      }
      let t = ui.t;
-@@ -469,8 +492,8 @@ pub fn float_frame(ui: &mut Ui, s: &State, win: Win, r: Rect) -> Option<Rect> {
+@@ -469,8 +521,8 @@ pub fn float_frame(ui: &mut Ui, s: &State, win: Win, r: Rect) -> Option<Rect> {
  }
  
  /// The (layout rect, client rect) that `framed` returns for `win` at `r`, without painting.
@@ -476348,7 +476377,7 @@ index e80019ca785e5979be631c5303ddf7ad2e1009e7..58f3131510376050e79bc86c661905c5
              for (i, k) in SWATCHES.iter().enumerate() {
                  let (cx, cy) = (x0 + 28.0 + i as f32 * 61.0, y + 92.0);
 diff --git a/crates/os-app/src/views/toolbar.rs b/crates/os-app/src/views/toolbar.rs
-index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..a3067385f508957e7bb5baf1eeda49f0f6915993 100644
+index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..4fb34933e70449328006099afb8ebbf8374dc9d7 100644
 --- a/crates/os-app/src/views/toolbar.rs
 +++ b/crates/os-app/src/views/toolbar.rs
 @@ -175,6 +175,8 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
@@ -476364,13 +476393,13 @@ index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..a3067385f508957e7bb5baf1eeda49f0
          grips(ui, s);
      }
  
-+    // Boton RAPTOR: activa la vista persistente de 3 columnas, al lado de los paneles del toolbar.
++    // Boton compacto RAPTOR: activa la vista persistente de 3 columnas (Ctrl+F10), siempre visible.
 +    if !editing {
-+        let end = placed.iter().map(|p| p.x + p.w).fold(0.0, f32::max);
-+        let bw = 94.0;
-+        let bx = (end + 12.0).min(width - 140.0 - bw);
-+        if fit.is_finite() && bx >= end + 4.0 && h >= 38.0 {
-+            raptor_button(ui, s, Rect::new(bx, 3.0, bw, 35.0));
++        let (bw, bh) = (60.0, 22.0);
++        let bx = (width - crate::toolbar::LOGO_ROOM - bw - 6.0).max(0.0);
++        let by = (rows.saturating_sub(1) as f32 * ROW_H + (ROW_H - bh) / 2.0).min(h - bh);
++        if bx + bw <= width - MORE_W && h >= bh {
++            raptor_button(ui, s, Rect::new(bx, by, bw, bh));
 +        }
 +    }
 +
@@ -476472,7 +476501,7 @@ index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..a3067385f508957e7bb5baf1eeda49f0
 +    let down = ui.down(r, &Action::RaptorView);
 +    let neon = ui.t.accent;
 +    let bg = if on {
-+        neon.mix(ui.t.s(0x12200f), 0.62)
++        neon.mix(ui.t.s(0x12200f), 0.55)
 +    } else if down {
 +        ui.t.s(0x263b24)
 +    } else if hov {
@@ -476480,10 +476509,10 @@ index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..a3067385f508957e7bb5baf1eeda49f0
 +    } else {
 +        ui.t.s(0x1a2022)
 +    };
-+    ui.c.fill_rrect(r, 5.0, bg);
-+    ui.c.stroke_rrect(r, 5.0, if on || hov { 1.6 } else { 1.0 }, neon.with_alpha(if on { 240 } else if hov { 200 } else { 120 }));
-+    let ink = if on { neon.mix(ui.t.tx(0xffffff), 0.25) } else if hov { ui.t.tx(0xffffff) } else { neon };
-+    ui.c.text_center(Font::new(14).bold(), Rect::new(r.x, r.cy() - 9.0, r.w, 18.0), ink, "RAPTOR");
++    ui.c.fill_rrect(r, 3.0, bg);
++    ui.c.stroke_rrect(r, 3.0, if on || hov { 1.4 } else { 1.0 }, neon.with_alpha(if on { 235 } else if hov { 200 } else { 130 }));
++    let ink = if on { neon.mix(ui.t.tx(0xffffff), 0.3) } else if hov { ui.t.tx(0xffffff) } else { neon };
++    ui.c.text_center(Font::new(10).bold(), Rect::new(r.x, r.cy() - 6.0, r.w, 12.0), ink, "RAPTOR");
 +}
 +
  /// The editor's outline around something that can be dragged.
