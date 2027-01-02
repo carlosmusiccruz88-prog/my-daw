@@ -464860,7 +464860,7 @@ z4+AvB;3_}?G5gXjy#P@ZF;N@f7J;q+EcoZr9_dX6E)j5%8RtPbPmI^t!E0eFy0E2!
 t*=DmTnRs1EW_OH_V{~SwWO!VE^ndahOTg%QWQ+g+002ovPDHLkV1hQBnIHfF
 
 diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
-index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2ff52af8f 100644
+index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..a32dacd2aab7cd83f5e7f247f330cf8d0bc28772 100644
 --- a/crates/os-app/src/app.rs
 +++ b/crates/os-app/src/app.rs
 @@ -136,6 +136,7 @@ pub enum Cursor {
@@ -465074,7 +465074,27 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
                  Drag::Pl(d) => {
                      if let Some(g) = self.pl_grid {
                          crate::playlist::drag_move(self, d, g);
-@@ -6432,6 +6545,7 @@ impl App {
+@@ -6096,7 +6209,8 @@ impl App {
+                 }
+                 Drag::MixSweep { from } => {
+                     let under = self.hits.iter().rev().find_map(|h| match h.action {
+-                        Action::Mix(crate::mixer::MHit::Strip(n)) if x >= h.rect.x && x < h.rect.right() => Some(n),
++                        Action::Mix(crate::mixer::MHit::Strip(n))
++                            if x >= h.rect.x && x < h.rect.right() && (!self.state.raptor_view || y >= h.rect.y && y < h.rect.bottom()) => Some(n),
+                         _ => None,
+                     });
+                     if let Some(n) = under.filter(|&n| n != self.state.selected_mixer) {
+@@ -6110,7 +6224,8 @@ impl App {
+                 Drag::MixSelect => {
+                     // The strip whose column the cursor is in, whatever its height.
+                     let under = self.hits.iter().rev().find_map(|h| match h.action {
+-                        Action::Mix(crate::mixer::MHit::Strip(n)) if x >= h.rect.x && x < h.rect.right() => Some(n),
++                        Action::Mix(crate::mixer::MHit::Strip(n))
++                            if x >= h.rect.x && x < h.rect.right() && (!self.state.raptor_view || y >= h.rect.y && y < h.rect.bottom()) => Some(n),
+                         _ => None,
+                     });
+                     if let Some(n) = under.filter(|&n| n != self.state.selected_mixer) {
+@@ -6432,6 +6547,7 @@ impl App {
                      | Action::PlPickTab(_)
                      | Action::PlPickAdd
                      | Action::PlPopup(_)
@@ -465082,7 +465102,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
                      | Action::RackSpeaker
                      | Action::RackLoop
                      | Action::RackGraph
-@@ -6460,6 +6574,20 @@ impl App {
+@@ -6460,6 +6576,20 @@ impl App {
          self.pressed = action.clone();
          self.armed = None;
          self.armed_right = None;
@@ -465103,7 +465123,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
          // A dialog takes every click (spec: ui/dialogs.md §3).
          if self.modal_open() {
              // The time signature dialog's value list (the app's popup) takes its own; a click anywhere else closes it.
-@@ -6622,6 +6750,9 @@ impl App {
+@@ -6622,6 +6752,9 @@ impl App {
          if matches!((&self.drag, &self.hover), (Some(Drag::BrowserSplit { .. }), _) | (None, Some(Action::BrowserSplitter))) {
              return Cursor::EwResize;
          }
@@ -465113,7 +465133,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
          let edges = match (&self.drag, &self.hover) {
              (Some(Drag::RackResize { edges, .. }), _) => *edges,
              (None, Some(Action::RackResize(e))) => *e,
-@@ -7140,6 +7271,12 @@ impl App {
+@@ -7140,6 +7273,12 @@ impl App {
              self.state.message = crate::mixer::slot_drag::drop_slot(self, track, slot);
              return self.invalidate();
          }
@@ -465126,7 +465146,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
          if let Some(Drag::Pl(d)) = self.drag.clone() {
              self.drag = None;
              if let Some(g) = self.pl_grid {
-@@ -8185,6 +8322,8 @@ impl App {
+@@ -8185,6 +8324,8 @@ impl App {
              Key::Named(NamedKey::Space) => self.act(if self.state.session.transport.playing() { Action::Stop } else { Action::Play }),
              // L flips the PAT / SONG switch, as in FL (the typing keyboard, when on, takes L first).
              Key::Character(c) if !ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("l") => self.act(Action::PatSong(!self.state.song_mode())),
@@ -465135,7 +465155,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
              // spec: ui/tempo-tapper.md §1
              Key::Named(NamedKey::F5) if ctrl => self.act(Action::ToggleWin(Win::Tapper)),
              Key::Named(NamedKey::F7) if alt && !ctrl => self.act(Action::ToggleWin(Win::Touch)),
-@@ -8194,6 +8333,7 @@ impl App {
+@@ -8194,6 +8335,7 @@ impl App {
              // The browser and the pickers: General ▸ Input ▸ Manage shortcuts (spec: ui/settings-choices.md).
              Key::Named(NamedKey::F8) => self.f8_key(ctrl, alt),
              Key::Named(NamedKey::F9) => self.act(Action::ToggleWin(Win::Mixer)),
@@ -465143,7 +465163,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
              Key::Named(NamedKey::F10) => self.open_settings(views::settings::MIDI),
              // Toolbars > Hide (spec: ui/toolbar-menu.md §5).
              Key::Named(NamedKey::F11) if ctrl => self.toolbar_switch(views::toolbar::Switch::Hide),
-@@ -8227,7 +8367,7 @@ impl App {
+@@ -8227,7 +8369,7 @@ impl App {
                      s.piano.range = Some((0, piano::pattern_end(&s.session)));
                  }
              }
@@ -465152,7 +465172,30 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
              Key::Character(c) if ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("m") => self.toggle_metronome(),
              Key::Character(c) if ctrl && !alt && self.shift && c.eq_ignore_ascii_case("m") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT_MIDI)),
              // The record options (spec: ui/recording.md §3); a focused playlist or the piano roll took Ctrl+B / Ctrl+P
-@@ -8284,6 +8424,59 @@ impl App {
+@@ -8258,6 +8400,22 @@ impl App {
+                 piano::paste(&mut self.state, &clip, at);
+                 self.state.session.dirty = true;
+             }
++            // Vista RAPTOR: las flechas arriba/abajo recorren los buses.
++            Key::Named(k @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
++                if self.state.raptor_view && !ctrl && !alt && !self.shift =>
++            {
++                let last = crate::mixer::inserts(&self.state.session);
++                let cur = self.state.selected_mixer;
++                let next = match k {
++                    NamedKey::ArrowUp => cur.saturating_sub(1),
++                    _ => (cur + 1).min(last),
++                };
++                if next != cur {
++                    crate::mixer::select(&mut self.state, next, false);
++                    crate::views::raptor::ensure_visible(&mut self.state, next);
++                    self.invalidate();
++                }
++            }
+             Key::Named(k @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::ArrowUp | NamedKey::ArrowDown))
+                 if self.state.shown(Win::PianoRoll) =>
+             {
+@@ -8284,6 +8442,59 @@ impl App {
              Key::Character(c) if ctrl && !self.shift && !alt && c.eq_ignore_ascii_case("h") => self.stop_sound(),
              Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT)),
              Key::Character(c) if ctrl && self.shift && !alt && c.eq_ignore_ascii_case("r") => self.act(Action::MenuItem(0, views::menus::FILE_EXPORT_MP3)),
@@ -465212,7 +465255,7 @@ index 7123e73993bb7d39b7e98bbcd154064077b9ffd2..52062a3939487d339fcb052ab3009eb2
              Key::Character(c) if ctrl && !self.shift && c.eq_ignore_ascii_case("n") => self.act(Action::MenuItem(0, views::menus::FILE_SAVE_VERSION)),
              // TOOLS > Browser find... (spec: ui/browser-commands.md §3).
              Key::Character(c) if ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("f") => self.browser_jump(crate::browser::Jump::Find),
-@@ -9100,6 +9293,16 @@ impl App {
+@@ -9100,6 +9311,16 @@ impl App {
              Action::ToggleWin(Win::Perf) => self.toggle_perf(),
              Action::ToggleWin(Win::Tapper) => self.toggle_tapper(),
              Action::ToggleWin(Win::Touch) => self.toggle_touch(),
@@ -476103,10 +476146,10 @@ index 019a4337c336c89ae3c965333138531e73bfd8a3..20cc6bb4aa7c9e0b9a4576f021adb80c
      let mut name_x = hr.x + 2.0;
 diff --git a/crates/os-app/src/views/raptor.rs b/crates/os-app/src/views/raptor.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..52354ccb51945f4301584de61cb62a7897e1c069
+index 0000000000000000000000000000000000000000..67cc7c217061b8e6648a4d42e056760408af39fc
 --- /dev/null
 +++ b/crates/os-app/src/views/raptor.rs
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,245 @@
 +// Vista RAPTOR: layout fijo de tres columnas (buses verticales a la izquierda,
 +// arreglador al centro, slots del bus seleccionado a la derecha) con los cables
 +// de enrutamiento del bus seleccionado dibujados encima, sin quitar espacio.
@@ -476133,6 +476176,24 @@ index 0000000000000000000000000000000000000000..52354ccb51945f4301584de61cb62a78
 +    let right = Rect::new(work.right() - rw, work.y, rw, work.h);
 +    let center = Rect::new(left.right(), work.y, (right.x - left.right()).max(0.0), work.h);
 +    (left, center, right)
++}
++
++/// Mantiene a la vista la fila `n` al recorrer los buses con las flechas.
++pub fn ensure_visible(s: &mut State, n: u16) {
++    let (left, _, _) = columns(s);
++    let list_h = (left.h - HEAD_H - 18.0).max(ROW_H);
++    let total = (mx::inserts(&s.session) + 1) as f32 * ROW_H;
++    let max_scroll = (total - list_h).max(0.0);
++    let y = f32::from(n) * ROW_H;
++    let scroll = s.mixer_scroll.clamp(0.0, max_scroll);
++    let next = if y < scroll {
++        y
++    } else if y + ROW_H > scroll + list_h {
++        y + ROW_H - list_h
++    } else {
++        scroll
++    };
++    s.mixer_scroll = next.clamp(0.0, max_scroll);
 +}
 +
 +/// Pinta la vista RAPTOR completa: buses, arreglador y plugins, siempre visibles.
