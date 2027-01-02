@@ -1,0 +1,92 @@
+diff --git a/crates/os-app/src/app.rs b/crates/os-app/src/app.rs
+index 44ab1f8..2693b41 100644
+--- a/crates/os-app/src/app.rs
++++ b/crates/os-app/src/app.rs
+@@ -254,6 +254,8 @@ pub enum Action {
+     /// Title-bar buttons of Playlist / Mixer / Piano roll, and their resize edges (`EDGE_*` bits).
+     MinWin(Win),
+     MaxWin(Win),
++    /// El botón de las garras: el mezclador a pantalla completa para mezclar, y de vuelta.
++    MixMode,
+     WinResize(Win, u8),
+     /// Browser tree row (index into `views::browser::rows`); press selects / toggles / starts a drag.
+     BrowserRow(usize),
+@@ -9527,6 +9529,25 @@ impl App {
+                     s.wins[i].mini = !s.wins[i].mini;
+                 }
+             }
++            Action::MixMode => {
++                use std::sync::atomic::{AtomicBool, Ordering};
++                // Si el mezclador ya estaba abierto, al salir se queda abierto en su tamaño.
++                static WAS_OPEN: AtomicBool = AtomicBool::new(false);
++                let w = Win::Mixer;
++                if let Some(i) = w.slot() {
++                    if s.shown(w) && s.in_front(w) && s.wins[i].maxed {
++                        s.wins[i].maxed = false;
++                        if !WAS_OPEN.load(Ordering::Relaxed) {
++                            s.hide(w);
++                        }
++                    } else {
++                        WAS_OPEN.store(s.shown(w) && !s.wins[i].maxed, Ordering::Relaxed);
++                        s.raise(w);
++                        s.wins[i].mini = false;
++                        s.wins[i].maxed = true;
++                    }
++                }
++            }
+             Action::MaxWin(w) => {
+                 if let Some(i) = w.slot() {
+                     s.wins[i].mini = false;
+diff --git a/crates/os-app/src/views/toolbar.rs b/crates/os-app/src/views/toolbar.rs
+index e49e322..00950e9 100644
+--- a/crates/os-app/src/views/toolbar.rs
++++ b/crates/os-app/src/views/toolbar.rs
+@@ -8,7 +8,7 @@
+ 
+ use std::ops::Range;
+ 
+-use os_ui::{Font, Rect};
++use os_ui::{Color, Font, Rect};
+ 
+ use super::{menus, sunken, tool_button, FrameInfo};
+ use crate::app::{Action, Live, State, Ui, Util, Win};
+@@ -979,9 +979,29 @@ fn pattern(ui: &mut Ui, c: &Ctx) {
+     icons::draw(ui.c, Icon::Plus, add, t.glyph);
+ }
+ 
++/// Botón de las garras (modo mezcla): tres zarpazos; verde encendido mientras el mezclador llena la pantalla.
++fn claw_button(ui: &mut Ui, s: &State, r: Rect, fit: f32) {
++    let r = Rect::new(r.x + 4.0, r.y, r.w + 22.0, r.h);
++    if r.right() > fit {
++        return;
++    }
++    let on = s.shown(Win::Mixer) && s.in_front(Win::Mixer) && Win::Mixer.slot().is_some_and(|i| s.wins[i].maxed);
++    let hover = ui.hit(r, Action::MixMode, "Modo mezcla: mezclador a pantalla completa (otro clic para volver)");
++    let back = if on { Color::rgb(0x2f6b1f) } else if hover { Color::rgb(0x2c3a28) } else { Color::rgb(0x11160f) };
++    ui.c.fill_rrect(r, 5.0, back);
++    let claw = if on { Color::rgb(0xe4ffb0) } else { Color::rgb(0x8cf03c) };
++    let (cx, cy, h) = (r.x + r.w * 0.5, r.y + r.h * 0.5, r.h * 0.34);
++    for k in [-1.0_f32, 0.0, 1.0] {
++        let x = cx + k * 9.0;
++        ui.c.line(x + h * 0.7, cy - h, x - h * 0.7, cy + h, 3.0, claw);
++        ui.c.line(x + h * 0.7, cy - h, x + h * 0.1, cy - h * 0.1, 4.5, claw);
++    }
++}
++
+ /// Window buttons `which` of the row of nine (spec: ui/toolbar-buttons.md §2; right clicks in `App::toolbar_right`):
+ /// the window buttons are the first five, the pickers and tools the rest.
+ fn window_buttons(ui: &mut Ui, c: &Ctx, which: Range<usize>) -> bool {
++    let with_claws = which.end >= 9;
+     let a = c.a;
+     let wins = [
+         (Icon::Playlist, Action::ToggleWin(Win::Playlist), "Arranger / Maximize arranger (F5)"),
+@@ -1005,6 +1025,9 @@ fn window_buttons(ui: &mut Ui, c: &Ctx, which: Range<usize>) -> bool {
+         let down = ui.down(r, &action);
+         super::lit_button(ui, r, icon, if down { super::Look::Hot } else { super::Look::Off }, super::Look::Hot, hov && !down);
+     }
++    if with_claws {
++        claw_button(ui, c.s, a.r(btn(1276.0, 45.0)).inset(-2.0), c.fit);
++    }
+     // FL's news panel (x 1304..1470, with its separator) is left out: it suggested an online service Lemon Studio
+     // does not have. A tips panel may take its place (spec: ui/main-window.md §3).
+     true
