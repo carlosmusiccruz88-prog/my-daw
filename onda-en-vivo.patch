@@ -476438,7 +476438,7 @@ index e80019ca785e5979be631c5303ddf7ad2e1009e7..58f3131510376050e79bc86c661905c5
              for (i, k) in SWATCHES.iter().enumerate() {
                  let (cx, cy) = (x0 + 28.0 + i as f32 * 61.0, y + 92.0);
 diff --git a/crates/os-app/src/views/toolbar.rs b/crates/os-app/src/views/toolbar.rs
-index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..4fb34933e70449328006099afb8ebbf8374dc9d7 100644
+index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..667421b9fb27e92b551004168c194943a167a6c4 100644
 --- a/crates/os-app/src/views/toolbar.rs
 +++ b/crates/os-app/src/views/toolbar.rs
 @@ -175,6 +175,8 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
@@ -476454,11 +476454,11 @@ index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..4fb34933e70449328006099afb8ebbf8
          grips(ui, s);
      }
  
-+    // Boton compacto RAPTOR: activa la vista persistente de 3 columnas (Ctrl+F10), siempre visible.
++    // Boton RAPTOR con las garras: activa la vista persistente de 3 columnas (Ctrl+F10), siempre visible.
 +    if !editing {
-+        let (bw, bh) = (60.0, 22.0);
++        let (bw, bh) = (56.0, 32.0);
 +        let bx = (width - crate::toolbar::LOGO_ROOM - bw - 6.0).max(0.0);
-+        let by = (rows.saturating_sub(1) as f32 * ROW_H + (ROW_H - bh) / 2.0).min(h - bh);
++        let by = ((ROW_H - bh) / 2.0).min(h - bh);
 +        if bx + bw <= width - MORE_W && h >= bh {
 +            raptor_button(ui, s, Rect::new(bx, by, bw, bh));
 +        }
@@ -476551,29 +476551,30 @@ index 996ced2ce956c0b1da8d54e9e61505c63b9b2b47..4fb34933e70449328006099afb8ebbf8
      // Right-aligned before the spin arrow; a name too long for that keeps its start and is cut at the arrow, as FL
      // cuts long labels (long names were not measured here: Lemon Studio's choice).
      let pf = Font::condensed(21, 7);
-@@ -956,6 +1020,27 @@ fn window_buttons(ui: &mut Ui, c: &Ctx, which: Range<usize>) -> bool {
+@@ -956,6 +1020,28 @@ fn window_buttons(ui: &mut Ui, c: &Ctx, which: Range<usize>) -> bool {
      true
  }
  
-+/// Boton RAPTOR del toolbar: enciende / apaga la vista de 3 columnas (Ctrl+F10).
++/// Boton de las garras (RAPTOR): tres zarpazos verdes; encendido mientras la vista de 3 columnas esta activa.
 +fn raptor_button(ui: &mut Ui, s: &State, r: Rect) {
++    use os_ui::Color;
 +    let on = s.raptor_view;
 +    let hov = ui.hit(r, Action::RaptorView, "Vista RAPTOR: buses / arreglador / plugins (Ctrl+F10)");
-+    let down = ui.down(r, &Action::RaptorView);
-+    let neon = ui.t.accent;
-+    let bg = if on {
-+        neon.mix(ui.t.s(0x12200f), 0.55)
-+    } else if down {
-+        ui.t.s(0x263b24)
-+    } else if hov {
-+        ui.t.s(0x233129)
++    let back = if on {
++        Color::rgb(0x2f6b1f)
++    } else if hov || ui.down(r, &Action::RaptorView) {
++        Color::rgb(0x2c3a28)
 +    } else {
-+        ui.t.s(0x1a2022)
++        Color::rgb(0x11160f)
 +    };
-+    ui.c.fill_rrect(r, 3.0, bg);
-+    ui.c.stroke_rrect(r, 3.0, if on || hov { 1.4 } else { 1.0 }, neon.with_alpha(if on { 235 } else if hov { 200 } else { 130 }));
-+    let ink = if on { neon.mix(ui.t.tx(0xffffff), 0.3) } else if hov { ui.t.tx(0xffffff) } else { neon };
-+    ui.c.text_center(Font::new(10).bold(), Rect::new(r.x, r.cy() - 6.0, r.w, 12.0), ink, "RAPTOR");
++    ui.c.fill_rrect(r, 5.0, back);
++    let claw = if on { Color::rgb(0xe4ffb0) } else { Color::rgb(0x8cf03c) };
++    let (cx, cy, h) = (r.cx(), r.cy(), r.h * 0.34);
++    for k in [-1.0_f32, 0.0, 1.0] {
++        let x = cx + k * 9.0;
++        ui.c.line(x + h * 0.7, cy - h, x - h * 0.7, cy + h, 3.0, claw);
++        ui.c.line(x + h * 0.7, cy - h, x + h * 0.1, cy - h * 0.1, 4.5, claw);
++    }
 +}
 +
  /// The editor's outline around something that can be dragged.
